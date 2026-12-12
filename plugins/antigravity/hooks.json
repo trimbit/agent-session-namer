@@ -1,0 +1,11 @@
+{
+  "agent-session-namer": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python -I ./handler.py antigravity",
+        "timeout": 70
+      }
+    ]
+  }
+}

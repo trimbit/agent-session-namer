@@ -1,0 +1,22 @@
+{
+  "engine": "local",
+  "platforms": {
+    "codex": "codex",
+    "workbuddy": "local",
+    "minimax": "local",
+    "zcode": "local"
+  },
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "style": "简洁，保留城市名和正式版本",
+  "limit": 16,
+  "template": "{project}-{task}",
+  "aliases": {
+    "startrip": "星河游记"
+  },
+  "extra": "避免使用执行、交付、任务等套话。",
+  "disabled": [],
+  "max_chars": 1800,
+  "endpoint": "http://127.0.0.1:11434/v1",
+  "key_env": "ASN_API_KEY"
+}

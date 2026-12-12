@@ -1,0 +1,14 @@
+{
+  "name": "session-namer",
+  "owner": {
+    "name": "agent-session-namer"
+  },
+  "plugins": [
+    {
+      "name": "agent-session-namer",
+      "version": "2.0.0",
+      "description": "按自定义规则生成会话标题建议",
+      "source": "./plugins/zcode"
+    }
+  ]
+}

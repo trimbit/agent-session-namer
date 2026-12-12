@@ -1,0 +1,128 @@
+"""One invocation per host event. No daemon and no desktop storage access."""
+
+from __future__ import annotations
+import hashlib, json, os, sys, time, uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engine as E
+
+
+def path_for(app, sid):
+    if app not in E.PLATFORMS or not isinstance(sid, str) or not sid.strip():
+        raise ValueError("Invalid event")
+    return E.DATA / "sessions" / app / (hashlib.sha256(sid.encode()).hexdigest() + ".json")
+
+
+def notify(app, title):
+    # No chat history injection. These hosts can optionally surface a status notice.
+    if app in ("minimax", "workbuddy"):
+        return {"systemMessage": "建议标题 · " + title}
+    return {}
+
+
+def write_atomic(path, obj):
+    import tempfile
+
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf8", delete=False) as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(f.name, path)
+
+
+def native(sid, prompt, folder, c, delay):
+    from codex_rpc import server
+
+    sid = str(uuid.UUID(sid))
+    since = E.DATA / "codex-start"
+    if not since.exists():
+        try:
+            with since.open("x", encoding="ascii") as f:
+                f.write(str(int(time.time()) - 90))
+        except FileExistsError:
+            pass
+    time.sleep(delay)
+    with server() as rpc:
+
+        def read():
+            return rpc("thread/read", threadId=sid)["thread"]
+
+        t = read()
+        if t.get("ephemeral") or t.get("archived") or t["createdAt"] < int(since.read_text("ascii")):
+            return None
+        old = t.get("name") or ""
+        title = E.generate(c, "codex", prompt, folder)
+        if not title:
+            return None
+        if (read().get("name") or "") != old:
+            return {"status": "changed"}
+        if title != old:
+            rpc("thread/name/set", threadId=sid, name=title)
+        return {"status": "applied", "title": title}
+
+
+def hook(app, event, delay=8):
+    if os.environ.get("ASN_GENERATING") or event.get("agent_id") or event.get("parent_session_id"):
+        return {}
+    sid = event.get("conversationId") if app == "antigravity" else event.get("session_id")
+    prompt = event.get("lastUserInput") if app == "antigravity" else event.get("prompt")
+    if not sid or not isinstance(prompt, str) or not prompt.strip() or prompt.lstrip().startswith("/"):
+        return {}
+    if app == "antigravity" and (event.get("invocationNum") or 0) > 1:
+        return {}
+    path = path_for(app, sid)
+    if path.exists():
+        return {}
+    c = E.config()
+    if app in c["disabled"]:
+        return {}
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    lock = path.with_suffix(".lock")
+    if lock.exists() and time.time() - lock.stat().st_mtime > 150:
+        lock.unlink(missing_ok=True)
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        return {}
+    try:
+        if path.exists():
+            return {}
+        folder = Path(event.get("cwd") or "").name
+        if app == "codex":
+            result = native(sid, prompt.strip(), folder, c, delay)
+            if result:
+                write_atomic(path, result)
+            return {}
+        title = E.generate(c, app, prompt.strip(), folder)
+        if not title:
+            return {}
+        info = {"status": "suggested", "title": title}
+        write_atomic(path, info)
+        write_atomic(path.parent / "latest.json", info)
+        return notify(app, title)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def main():
+    app = sys.argv[1]
+    if app not in E.PLATFORMS:
+        raise SystemExit("unknown host")
+    if sys.stdout:
+        sys.stdout.reconfigure(encoding="utf8")
+    reply = {}
+    try:
+        reply = hook(app, json.load(sys.stdin.buffer))
+    except Exception as ex:
+        try:
+            E.DATA.mkdir(parents=True, exist_ok=True)
+            write_atomic(
+                E.DATA / ("error-" + app + ".json"),
+                {"type": type(ex).__name__, "time": int(time.time())},
+            )
+        except OSError:
+            pass
+    print(json.dumps(reply, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

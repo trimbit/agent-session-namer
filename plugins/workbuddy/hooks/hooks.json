@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"${CODEBUDDY_PLUGIN_ROOT}/handler.py\" workbuddy",
+            "timeout": 100
+          }
+        ]
+      }
+    ]
+  }
+}

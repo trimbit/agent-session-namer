@@ -1,71 +1,52 @@
-# Agent Session Namer · 会话命名助手
+# Agent Session Namer · 会话命名插件
 
-在 Windows 上给多种 AI 客户端统一会话标题。例如，把“帮我给《星河游记》优化地图的缩放手势”整理成 **星河游记-地图缩放手势优化**。这是模型模式的示例，实际输出取决于所选模型。
+按客户端安装插件。共享标题模板、项目别名和可选的模型配置。示例 **星河游记-地图缩放交互优化**。
 
-项目独立开发，未获客户端厂商背书。Codex 有原生 Hook。其余四端使用随附的本地存储适配器，属于实验性功能，**仅在数据库未被占用时尝试写入**。没有云端同步或实时侧边栏刷新的保证。
+**Codex 支持自动改侧栏标题。其他宿主提供标题建议**，自动建议和按需调用的区别见下表。插件不修改客户端数据库，不安装桌面程序、不注册登录启动项、不常驻监听。
 
-## 两分钟开始
+## 安装
 
-1. 将 Windows 便携包完整解压到固定目录，双击 `AgentSessionNamer.exe`，请保留同目录的 `asn.exe` 和 `_internal`。源码用户可用 Python 3.11+ 和 Tk 双击 `Start.cmd`，无需安装运行时依赖包。
-2. 在「命名与试写」选择模板、摘要长度与风格。先使用示例文本试写。默认离线、未监听，试写不会改动会话。
-3. 在「模型与隐私」为每个客户端选择生成方式，点击「保存全部设置」。模型名、推理强度和 API 参数在各端间共享。离线模式只依赖关键词、目录名与首句截取，无法像模型一样理解完整语义。
-4. 在「接入管理」完成下方对应步骤。配置变更无需改项目指令文件。切换安装目录前，先在原位置停用监听并移除 Hook。
+仓库地址为 [wujiawei981174888-blip/agent-session-namer](https://github.com/wujiawei981174888-blip/agent-session-namer)。Hook 需要 PATH 中可用的 Python 3.11+，只用标准库。Skill 独立使用时不需要 Python。插件名为 `agent-session-namer`，市场名为 `session-namer`。
 
 ### Codex
 
-点「安装 Codex Hook」，在 Codex 设置的 Hooks 页面检查并信任新定义，必要时重新打开会话。仅对之后创建的会话生效。异步等待约 8 秒后用 Codex app-server 读取、检查和设置标题。命名成功后不再重复运行。仅寒暄时可以等下一轮。
-
-安装器合并用户级 `hooks.json`，保留其他事件，并在数据目录备份旧配置。识别到单独的旧版 `luna-title/namer.py` 时替换其注册项，移除新 Hook 时恢复。旧脚本和历史会话不会被删除。旧版提示词不会自动导入。
-
-源码另附 `plugin.json` 和 `hooks/hooks.json`，供支持插件根目录变量的 Codex 版本使用，需要 Python 在 PATH 中。此入口和用户级 Hook **只选一个**。当前优先推荐面板安装，未在插件市场发布。
-
-### Antigravity、MiniMax、WorkBuddy、ZCode
-
-建议先备份对应客户端数据。在「历史预览」选择一个来源生成最多 5 条候选，预览只读，若选择了模型服务，会发送首段内容。完全退出对应客户端后，可以只对选中的一条应用改名。历史列表不含 Codex。
-
-希望自动处理新会话时，在「接入管理」勾选客户端，选择等待时间和扫描频率，点「保存并启动监听」。关闭设置窗口后监听仍会运行。可选开启 Windows 登录启动。暂停时会移除本程序的登录启动文件。新启用的客户端会记录已有 ID，跳过存量会话；暂停前已经进入队列的候选可能在恢复后继续处理。
-
-| 适配对象 | 触发 / 来源 | 写入与限制 |
-| --- | --- | --- |
-| Codex 桌面版 | UserPromptSubmit | 原生 thread/name/set，需要可用的 Codex CLI |
-| Antigravity | 本机根会话摘要和首段搜索记录 | 仅处理匹配的摘要字段和首段结构。部分版本可能重新生成缓存 |
-| MiniMax Code | V2 本地运行时，可见的空闲对话 | 仅支持列式版本 3。只改标题列，不重建分词索引 |
-| WorkBuddy、WorkBuddy AI | 本机已完成会话和项目消息文件 | 跳过存在自定义标题的会话，联动标题与自定义标题 |
-| ZCode | V2 任务索引和本机 CLI 会话 | 仅当两端标题一致时更新，跳过自定义标题、分支和归档项目 |
-
-后台扫描要等到会话进入对应的完成或空闲状态，再等标题稳定，默认 90 秒。客户端占用数据文件时延后，完全退出后再等待一个扫描周期。若常驻服务持续占用数据库，不会强制关闭服务或解锁。远程、云端专用会话和不同存储版本可能无法接入。
-
-## 自定义命名
-
-| 设置 | 示例与作用 |
-| --- | --- |
-| 标题模板 | `{project}-{task}`、`【{project}】{task}`、`{app} / {task}`，恰好保留一个任务占位符 |
-| 别名词典 | `{"star-trip":"星河游记","星河游记":"星河游记"}`，先检查文本，再检查目录，长别名优先 |
-| 风格 | 简洁、极简、动词开头、保留版本号或自填。离线规则只处理极简长度 |
-| 附加提示词 | “城市任务保留城市名和动作，去掉交付、完成、执行等过程词。” |
-| 模型限制 | 输入默认上限 1800 字符，摘要默认上限 18 字符，过长可能截断 |
-
-**离线规则**无需联网或登录。**Codex CLI** 使用本机已有登录和受支持的提供商配置，默认请求 `gpt-6.2-sol`，低推理强度。使用只读临时运行，关闭嵌套 Hook。需要账号有模型权限，不保证代理上游实际路由。**兼容 API** 使用 Chat Completions，填写以 /v1 结尾的根地址，默认密钥环境变量名为 `ASN_API_KEY`。密钥只在进程环境中提供，请勿写入界面、URL、项目文件或 Git。非本机接口仅接受 HTTPS，不跟随重定向。
-
-## 数据与恢复
-
-- 应用配置、旧 Hook 备份、监听标志、变更记录默认位于用户目录下的 `.agent-session-namer`，可用 `ASN_HOME` 指定独立目录。备份和日志可能包含敏感标题、会话 ID 和旧命令，请按个人数据保管。不要将这些文件提交到仓库。
-- 选择在线模型意味着将会话文本片段、目录线索与命名指令交给对应服务，可能产生费用。内置的常见敏感串过滤不能替代脱敏。敏感工作区建议使用离线模式或不要接入。
-- 写入前核对标题和已知自定义标志，遇到不一致时跳过。无法可靠区分首次观察前的手改标题与自动标题，也无法保证所有版本的缓存一致。会话标题本身可能泄露首句内容。
-- 「撤销记录」显示最近 100 条变更，选择记录可恢复原标题。会话已再次改名时拒绝覆盖。Codex 无原标题、客户端重建索引或存储结构变化时可能无法恢复。数据库操作前会写恢复记录，**不是整库备份**。ZCode 跨库事务在 WAL 模式下不能保证断电时两个文件同时落盘，勿在改名中启动客户端。
-- 插件没有管理权限要求，不结束其他进程。卸载时先暂停监听、移除 Hook，退出设置窗口后再移除安装目录。保留用户数据即可保留恢复记录。
-
-## 命令行与开发
-
-Windows 包可用 `asn.exe` 代替下面的 `python -I app.py`。默认命令打开设置窗口。
-
 ```powershell
-python -I app.py doctor
-python -I app.py enable-codex
-python -I app.py disable-codex
-python -I app.py start
-python -I app.py stop
-python -m unittest discover -s tests
+codex plugin marketplace add wujiawei981174888-blip/agent-session-namer
+codex plugin add agent-session-namer@session-namer
 ```
 
-开发环境使用 Windows、Python 3.12、Tk 8.6。打包用 `python -m pip install pyinstaller==6.22.3` 和 `python -m PyInstaller windows.spec`。两个可执行文件共用一套运行库。测试使用临时数据库、回环 API 与虚构任务。详情见 [测试说明](TESTING.md)。
+也可解压源码，在仓库根目录执行 `codex plugin marketplace add .`，再执行第二行。到 Codex 的 Hooks 设置审核并信任插件，在新会话测试。已有旧版 user Hook 时先在设置中暂停旧入口，避免重复改名和重复计费。安装器不会自动改动旧版注册项。
+
+首次收到明确任务后，异步等待约 8 秒，通过 Codex app-server 读取当前会话，再使用 thread/name/set 更新标题。生成期间发现标题已被改动会跳过，成功后不再对同一会话重复命名。无法辨别首次观察之前发生的手工改名。首次触发时以前约 90 秒为新会话起点。脚本不会批量改历史记录。
+
+移除命令为 `codex plugin remove agent-session-namer@session-namer`。如果原先暂停了另一个命名入口，需要时可恢复它。
+
+### 其他宿主
+
+| 宿主 | 入口 | 实际行为 |
+| --- | --- | --- |
+| WorkBuddy | [.codebuddy-plugin 市场](.codebuddy-plugin/marketplace.json)，或 [单独目录](plugins/workbuddy) | UserPromptSubmit 生成候选，返回 systemMessage，具体展示看宿主 |
+| ZCode | [.zcode-plugin 市场](.zcode-plugin/marketplace.json)，或 [单独目录](plugins/zcode) | UserPromptSubmit 生成候选，附加固定的可查询提示 |
+| MiniMax Code Desktop | [桌面 V1 清单](plugins/agent-session-namer/.minimax-plugin/plugin.json) 和 [Skill](plugins/agent-session-namer/skills/session-title/SKILL.md) | 可用 Skill 按需生成，使用宿主模型。官方市场未上架 |
+| MiniMax Code CLI | [.claude-plugin 市场](.claude-plugin/marketplace.json)，或 [单独目录](plugins/minimax-cli) | 支持插件市场的版本可通过 UserPromptSubmit 生成候选。本机构建不提供市场安装 |
+| Antigravity | [独立插件目录](plugins/antigravity) | PreInvocation 候选适配，实际运行验收另行进行 |
+
+在支持自定义市场的客户端添加相应市场，启用插件并按客户端要求审核 Hook。不能添加市场时，可以在宿主支持的情况下导入对应目录或单独导入其中的 `skills/session-title`。不要把其他平台的 Hook 导入当前宿主。**Skill 可以直接要求“用 session-title 给当前会话取名”**。宿主没有提供改名工具时仅输出一行建议供复制。不要把生成建议等同于改名成功。
+
+非 Codex 的 Python Hook 将候选写到用户主目录下的 `.agent-session-namer-plugin/sessions/<客户端>/latest.json`。最新条目可能来自同客户端的另一场对话。Skill 默认只概括当前会话。Hook 接收的原始消息不另存，记录文件以会话 ID 的 SHA-256 命名，标题本身可能含敏感内容。
+
+## 配置
+
+默认离线规则，按首句和词典截取；不自动启用任何联网模型。要给 Codex 选用 GPT-6.2 Sol，可以从 [示例配置](settings.example.json) 开始，保存到用户目录的 `.agent-session-namer-plugin/settings.json`。配置目录可用环境变量 `ASN_HOME` 覆盖。Hook 每次触发读取配置，无需改 AGENTS.md。也可通过插件的 session-title 技能表达设置偏好。
+
+- `engine` 选择 local、codex 或 api。单端覆盖用 `platforms`。codex 走当前机器已登录的 Codex CLI 临时只读调用，关闭嵌套 Hook。可设 model 和 effort。模型可用性由账号和服务商决定。
+- `template` 必须包含一个 {task}，可选 {project} 与 {app}。aliases 为别名与项目名的映射。limit 控制摘要长度。style、extra 用于模型提示词，离线模式只支持极简长度控制。disabled 列表停用指定宿主的 Python Hook。
+- api 要求 OpenAI 兼容的 Chat Completions，endpoint 指向 API 根地址，支持 HTTPS 或本机 HTTP，key_env 仅填写凭据环境变量名。不要把密钥写到仓库或配置中。
+- 联网会发送当前任务文本片段、目录线索与命名指令，可能产生费用。敏感项目建议使用离线规则或禁用。内置敏感串过滤不能替代脱敏。非异步宿主上联网模式可能延迟发起对话。
+- 首次只说“你好”时通常跳过。无法加载配置、超时等异常会在配置目录的 error-客户端.json 中留下错误类型，不阻止原任务。
+
+## 开发
+
+生成脚本把共享的 engine.py、handler.py 和技能打进独立目录，避免宿主只复制一个插件目录时找不到依赖。修改共享文件后运行 `python build.py`。各端安装与验证边界见 [测试说明](TESTING.md)。
+
+参考 [Codex 插件](https://developers.openai.com/plugins/build/plugins)、[WorkBuddy 插件](https://www.workbuddy.cn/docs/cli/plugins)、[ZCode 插件](https://zcode.z.ai/cn/docs/plugin)、[MiniMax 插件规范](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/plugins/package-format-v1.md)、[Antigravity 插件](https://antigravity.google/docs/build-plugins/)。

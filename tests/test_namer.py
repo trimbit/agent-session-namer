@@ -1,6 +1,6 @@
 import contextlib
 import json
-import sqlite3
+import os
 import sys
 import tempfile
 import threading
@@ -11,10 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
 import engine as E
-import service as S
-import stores
+import handler as H
 
 
 class Test(unittest.TestCase):
@@ -22,18 +20,6 @@ class Test(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.enterContext(patch.object(stores, "HOME", self.root))
-        connect = sqlite3.connect
-
-        def guard(path, *args, **kwargs):
-            if not (
-                str(path).startswith(self.root.as_uri() + "/")
-                or Path(path).resolve().is_relative_to(self.root)
-            ):
-                raise AssertionError("Non-test database blocked")
-            return connect(path, *args, **kwargs)
-
-        self.enterContext(patch.object(sqlite3, "connect", guard))
         p = patch.multiple(
             E, DATA=self.root, SETTINGS=self.root / "settings.json", CODEX=self.root / "codex"
         )
@@ -106,141 +92,77 @@ class Test(unittest.TestCase):
             t.join(2)
             self.assertEqual(http.body["model"], cfg["model"])
 
-    def test_hook_merge_and_restore(self):
-        E.CODEX.mkdir()
-        f = E.CODEX / "hooks.json"
-        initial = {
-            "hooks": {
-                "UserPromptSubmit": [{"hooks": [{"command": "python /luna-title/namer.py"}]}],
-                "Stop": [{"other": 1}],
-            }
-        }
-        f.write_text(json.dumps(initial))
-        app.codex_hooks(True)
-        app.codex_hooks(True)
-        self.assertEqual(len(json.loads(f.read_text())["hooks"]["UserPromptSubmit"]), 1)
-        app.codex_hooks(False)
-        self.assertEqual(json.loads(f.read_text("utf8")), initial)
+    def test_host_events(self):
+        for app in ("workbuddy", "minimax", "zcode"):
+            with self.subTest(app=app):
+                e = {"session_id": "demo", "prompt": "《旅行手记》调整地图缩放"}
+                self.assertEqual(H.hook(app, dict(e, prompt="你好")), {})
+                response = H.hook(app, e)
+                self.assertIn("hookSpecificOutput" if app == "zcode" else "systemMessage", response)
+                self.assertEqual(H.hook(app, e), {})
+                saved = json.loads(H.path_for(app, "demo").read_text("utf8"))
+                self.assertEqual(saved, {"status": "suggested", "title": "旅行手记-调整地图缩放"})
+                self.assertEqual(
+                    json.loads((H.path_for(app, "demo").parent / "latest.json").read_text("utf8")), saved
+                )
+
+    def test_inert(self):
+        with patch.dict(os.environ, {"ASN_GENERATING": "1"}):
+            self.assertEqual(H.hook("codex", dict(session_id="demo", prompt="test")), {})
+        self.assertEqual(H.hook("workbuddy", dict(session_id="123", prompt="/session-title")), {})
+        E.save(dict(self.c, disabled=["zcode"]))
+        self.assertEqual(H.hook("zcode", dict(session_id="123", prompt="hello world")), {})
+        self.assertFalse((self.root / "sessions").exists())
 
     def test_codex(self):
+        import codex_rpc
+
+        t = {"createdAt": 9999999999, "name": "initial"}
+        renamed = []
+
         @contextlib.contextmanager
         def server():
             def rpc(method, **kw):
                 if method == "thread/read":
-                    return {"thread": thread}
-                thread["name"] = kw["name"]
+                    return {"thread": t.copy()}
+                self.assertEqual(method, "thread/name/set")
+                t["name"] = kw["name"]
+                renamed.append(t["name"])
 
             yield rpc
 
-        thread = {"name": "initial", "createdAt": 9999999999}
-        d = dict(session_id=str(uuid.uuid4()), prompt="《旅行手记》优化界面")
-        with patch.object(S, "server", server):
-            S.hook(dict(d, prompt="你好"), 0)
-            self.assertEqual(thread["name"], "initial")
-            S.hook(d, 0)
-            self.assertEqual(thread["name"], "旅行手记-优化界面")
-            thread["name"] = "manual"
-            S.hook(d, 0)
-            self.assertEqual(thread["name"], "manual")
-            S.hook(dict(d, session_id=str(uuid.uuid4()), agent_id="child"), 0)
-            self.assertEqual(thread["name"], "manual")
+        ev = dict(session_id=str(uuid.uuid4()), prompt="《旅行手记》优化地图")
+        with patch.object(codex_rpc, "server", server):
+            H.hook("codex", dict(ev, agent_id="worker"), 0)
+            H.hook("codex", ev, 0)
+            t["name"] = "manual"
+            H.hook("codex", ev, 0)
+            self.assertEqual(renamed, ["旅行手记-优化地图"])
+            self.assertEqual(t["name"], "manual")
 
-    def store(self, name):
-        s = stores.Store(name, self.root)
-        s.path.parent.mkdir(parents=True, exist_ok=True)
+            def changed(*args):
+                t["name"] = "edited"
+                return "其他-示例"
 
-        def setup(path, sql):
-            with contextlib.closing(sqlite3.connect(path)) as d:
-                d.executescript(sql)
+            with patch.object(E, "generate", changed):
+                H.hook("codex", dict(ev, session_id=str(uuid.uuid4())), 0)
+            self.assertEqual(t["name"], "edited")
+            self.assertEqual(len(renamed), 1)
 
-        if name == "antigravity":
-            setup(
-                s.path,
-                """create table conversation_summaries(conversation_id,title,workspace_uris,nesting_depth,parent_conversation_id,killed,status,preview,raw_summary);
-            insert into conversation_summaries values('one','old','',0,'',0,'CASCADE_RUN_STATUS_IDLE','old',X'0A036F6C641001');
-            create table conversations_fts(conversation_id,chunk_index,title,user_body,user_step_byte_offsets,archived);
-            insert into conversations_fts values('one',0,'old','taskextra','[[0,0],[2,4]]',0);""",
+    def test_plugin_entry(self):
+        import subprocess
+
+        root = Path(__file__).resolve().parents[1]
+        for host in ["workbuddy", "zcode", "minimax"]:
+            folder = root / "plugins" / ("minimax-cli" if host == "minimax" else host)
+            data = json.dumps({"session_id": "fresh", "prompt": "《旅行手记》测试插件"}).encode()
+            result = subprocess.run(
+                [sys.executable, "-I", str(folder / "handler.py"), host],
+                input=data,
+                env={**os.environ, "ASN_HOME": str(self.root)},
+                capture_output=True,
+                check=True,
+                timeout=10,
             )
-        elif name == "minimax":
-            setup(
-                s.path,
-                """create table local_runtime_sessions(session_id,title,workspace_dir,columnar_version,visibility,session_kind,archived,parent_session_id,origin_cron_id,status,record_json);
-            insert into local_runtime_sessions values('one','old','',3,'visible','conversation',0,null,null,'idle','{}');
-            create table local_runtime_message_rows(session_id,role,created_at_ms,data_json);
-            insert into local_runtime_message_rows values('one','user',1,'{"msg_content":"task"}');""",
-            )
-        elif name == "zcode":
-            setup(
-                s.path,
-                """create table tasks(task_id,title,workspace_path,deleted,archived,cron_automation_id,forked_from_task_id,cli_title_source,title_overridden,cli_title);
-            insert into tasks values('one','old','',0,0,null,null,'generated',0,'old');""",
-            )
-            s.peer.parent.mkdir(parents=True, exist_ok=True)
-            setup(
-                s.peer,
-                """create table session(id,parent_id,time_deleted,time_archived,title_source,title);
-            insert into session values('one',null,null,null,'generated','old');
-            create table message(id,session_id,time_created,data);
-            insert into message values(1,'one',1,'{"role":"user"}');
-            create table part(session_id,message_id,time_created,data);
-            insert into part values('one',1,1,'{"type":"text","text":"task"}');""",
-            )
-        else:
-            setup(
-                s.path,
-                """create table sessions(id,title,cwd,custom_title,deleted_at,is_background_automation,status);
-            insert into sessions values('one','old','',null,null,0,'completed');""",
-            )
-            path = s.path.parent / "projects" / "folder"
-            path.mkdir(parents=True)
-            (path / "one.jsonl").write_text(
-                '{"sessionId":"one","role":"user","content":[{"type":"input_text","text":"task"}]}'
-            )
-        return s
-
-    def test_roundtrips(self):
-        with patch.object(stores, "available", return_value=True):
-            for k in ["workbuddy", "workbuddy-ai", "minimax", "zcode", "antigravity"]:
-                with self.subTest(k=k):
-                    s = self.store(k)
-                    self.assertEqual(s.prompt("one"), "task")
-                    p = s.plan("one", "old", "示例-" + "汉" * 49)
-                    s.change(p)
-                    self.assertEqual(s.entries()[0]["title"], p["new"])
-                    with self.assertRaises(stores.Conflict):
-                        s.change(p)
-                    s.change(p, True)
-                    self.assertEqual(s.entries()[0]["title"], "old")
-
-    def test_baseline_and_lock(self):
-        s = self.store("minimax")
-        S.baseline(s)
-        self.assertEqual(list(S.proposals(s, self.c, True)), [])
-        p = next(S.proposals(s, self.c))
-        with patch.object(stores, "available", return_value=False), self.assertRaises(stores.Conflict):
-            s.change(p)
-
-    def test_recheck_on_change(self):
-        s = self.store("workbuddy")
-        p = next(S.proposals(s, self.c))
-        with contextlib.closing(sqlite3.connect(s.path)) as d:
-            d.execute("update sessions set custom_title='manual'")
-            d.commit()
-        with patch.object(stores, "available", return_value=True), self.assertRaises(stores.Conflict):
-            s.change(p)
-        self.assertEqual(s.entries()[0]["title"], "old")
-
-    def test_auto(self):
-        s = self.store("workbuddy")
-        with S.journal() as d:
-            d.execute("insert into jobs values('workbuddy','','baseline',0,null,null)")
-        self.assertEqual(list(S.proposals(s, self.c, True)), [])
-        with (
-            patch.object(stores, "available", return_value=True),
-            patch.object(S, "available", return_value=True),
-            patch.object(S.time, "time", return_value=9999999999),
-        ):
-            S.apply(next(S.proposals(s, self.c, True)))
-            self.assertEqual(s.entries()[0]["title"], "通用-task")
-            self.assertEqual(list(S.proposals(s, self.c, True)), [])
-            self.assertEqual(S.history()[0]["status"], "done")
+            self.assertTrue(json.loads(result.stdout))
+            self.assertTrue(H.path_for(host, "fresh").is_file())

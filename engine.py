@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 HOME = Path.home()
 CODEX = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
-DATA = Path(os.environ.get("ASN_HOME", HOME / ".agent-session-namer")).resolve()
+DATA = Path(os.environ.get("ASN_HOME", HOME / ".agent-session-namer-plugin")).resolve()
 SETTINGS = DATA / "settings.json"
 PLATFORMS = ("codex", "antigravity", "minimax", "workbuddy", "zcode")
 DEFAULT = dict(
@@ -30,9 +30,7 @@ DEFAULT = dict(
     platforms={},
     endpoint="http://127.0.0.1:11434/v1",
     key_env="ASN_API_KEY",
-    watch=[],
-    delay=90,
-    interval=30,
+    disabled=[],
     max_chars=1800,
 )
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -59,18 +57,13 @@ def validate(c):
         or re.search(r"[{}\r\n]", re.sub(r"\{(project|task|app)\}", "", t))
     ):
         raise ValueError("模板须包含一个 {task}，可用 {project} 和 {app}")
-    if (
-        not 5 <= c["limit"] <= 60
-        or not 10 <= c["interval"] <= 3600
-        or not 10 <= c["delay"] <= 86400
-        or not 100 <= c["max_chars"] <= 6000
-    ):
-        raise ValueError("检查字数、扫描间隔与等待时间")
+    if not 5 <= c["limit"] <= 60 or not 100 <= c["max_chars"] <= 6000:
+        raise ValueError("请检查字数上限")
     if not isinstance(c["aliases"], dict) or any(
         not isinstance(v, str) or not k.strip() or not v.strip() for k, v in c["aliases"].items()
     ):
         raise ValueError("别名应为非空文本到项目名的 JSON 对象")
-    if any(p not in PLATFORMS for p in c["watch"]) or any(
+    if any(p not in PLATFORMS for p in c["disabled"]) or any(
         p not in PLATFORMS or e not in ("local", "codex", "api") for p, e in c["platforms"].items()
     ):
         raise ValueError("客户端配置无效")

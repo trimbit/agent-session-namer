@@ -1,0 +1,20 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "process",
+            "command": "python",
+            "args": [
+              "-I",
+              "${ZCODE_PLUGIN_ROOT}/handler.py",
+              "zcode"
+            ],
+            "timeoutMs": 70000
+          }
+        ]
+      }
+    ]
+  }
+}
