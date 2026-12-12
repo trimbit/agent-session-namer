@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { cloneDefaults, loadConfig, saveConfig } from "../core.mjs";
-import { applyRename, handleHook, statePathFor } from "../hook.mjs";
+import {
+  applyRename,
+  handleHook,
+  readRecentActivity,
+  recentActivityPath,
+  statePathFor,
+} from "../hook.mjs";
 import { createPanelServer } from "../panel.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -226,6 +232,145 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
     } finally {
       panel.close();
     }
+  });
+
+  it("records desensitized recent activity for requested, applied, suggested & changed (capped at 10)", async () => {
+    const secretPrompt = "星河修复问题 SECRET_RAW_PROMPT_9911";
+    await handleHook("codex", {
+      session_id: "22222222-3333-4444-8555-666666666666",
+      prompt: secretPrompt,
+      turn_id: "act-1",
+    });
+
+    const codexLog = readRecentActivity("codex");
+    assert.equal(codexLog.length, 1);
+    assert.equal(codexLog[0].status, "requested");
+    assert.equal(codexLog[0].engine, "host");
+    assert.equal(codexLog[0].title, "");
+    assert.ok(codexLog[0].time > 0);
+    const rawCodexFile = fs.readFileSync(recentActivityPath("codex"), "utf8");
+    assert.doesNotMatch(rawCodexFile, /SECRET_RAW_PROMPT_9911/);
+
+    // Antigravity suggested (no local API)
+    await applyRename("antigravity", "conv-act-suggest", "星河游记-离线建议", {
+      deps: { hasAgyApi: () => false },
+    });
+    let agyLog = readRecentActivity("antigravity");
+    assert.equal(agyLog[0].status, "suggested");
+    assert.equal(agyLog[0].title, "星河游记-离线建议");
+    assert.equal(agyLog[0].reason, "no_local_api");
+
+    // Antigravity applied then manual edit -> changed
+    const conv = {
+      id: "conv-act-live",
+      metadata: { parentConversationId: "" },
+      annotations: { title: "Auto Title" },
+    };
+    const deps = {
+      hasAgyApi: () => true,
+      getAgyConversation: async () => structuredClone(conv),
+      updateAgyTitle: async (_id, title) => {
+        conv.annotations.title = title;
+      },
+    };
+    await applyRename("antigravity", "conv-act-live", "星河游记-首轮改名", { deps });
+    conv.annotations.title = "用户手工改名";
+    await applyRename("antigravity", "conv-act-live", "星河游记-不应覆盖", { deps });
+
+    agyLog = readRecentActivity("antigravity");
+    assert.equal(agyLog[0].status, "changed");
+    assert.equal(agyLog[0].reason, "manual_edit");
+    assert.equal(agyLog[0].title, "");
+    assert.equal(agyLog[1].status, "applied");
+    assert.equal(agyLog[1].title, "星河游记-首轮改名");
+
+    // Cap at latest 10 entries
+    for (let i = 1; i <= 12; i++) {
+      await applyRename("antigravity", `conv-cap-${i}`, `星河游记-记录${i}`, {
+        deps: { hasAgyApi: () => false },
+      });
+    }
+    agyLog = readRecentActivity("antigravity");
+    assert.equal(agyLog.length, 10);
+    assert.equal(agyLog[0].title, "星河游记-记录12");
+    assert.equal(agyLog[9].title, "星河游记-记录3");
+  });
+
+  it("returns recentActivity in panel /load snapshot and renders history card", async () => {
+    await handleHook("codex", {
+      session_id: "33333333-4444-4555-8666-777777777777",
+      prompt: "星河新增诊断命令",
+      turn_id: "panel-t1",
+    });
+    await applyRename("antigravity", "conv-panel-1", "星河游记-面板验证", {
+      deps: { hasAgyApi: () => false },
+    });
+
+    const panel = createPanelServer();
+    const { origin, token } = await panel.start();
+    try {
+      const htmlRes = await fetch(`${origin}/`);
+      assert.equal(htmlRes.status, 200);
+      assert.match(await htmlRes.text(), /最近命名记录/);
+
+      const res = await fetch(`${origin}/load`, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "X-ASN": token,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.recentActivity.codex[0].status, "requested");
+      assert.equal(data.recentActivity.antigravity[0].status, "suggested");
+      assert.equal(data.recentActivity.antigravity[0].title, "星河游记-面板验证");
+    } finally {
+      panel.close();
+    }
+  });
+
+  it("executes node hook.mjs doctor CLI and outputs clean secret-free JSON", () => {
+    fs.writeFileSync(
+      path.join(tmp, "error-codex.json"),
+      JSON.stringify({ type: "Error", stage: "test_stage", message: "mock failure", time: 1700000000 }),
+      "utf8"
+    );
+    const out = execFileSync(process.execPath, [path.join(ROOT, "hook.mjs"), "doctor"], {
+      env: {
+        ...process.env,
+        ASN_HOME: tmp,
+        ASN_API_KEY: "SUPER_SECRET_API_KEY_DO_NOT_LEAK",
+        ANTIGRAVITY_CSRF_TOKEN: "SUPER_SECRET_CSRF_TOKEN_DO_NOT_LEAK",
+      },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.doesNotMatch(out, /SUPER_SECRET_API_KEY_DO_NOT_LEAK/);
+    assert.doesNotMatch(out, /SUPER_SECRET_CSRF_TOKEN_DO_NOT_LEAK/);
+
+    const report = JSON.parse(out);
+    assert.equal(report.ok, true);
+    assert.equal(report.config.ok, true);
+    assert.equal(typeof report.clients, "object");
+    assert.equal(typeof report.plugins.codex.installed, "boolean");
+    assert.equal(typeof report.plugins.antigravity.installed, "boolean");
+    assert.equal(report.recentErrors.codex.stage, "test_stage");
+    assert.equal(report.recentErrors.codex.message, "mock failure");
+
+    // Corrupt config should still output valid JSON with ok: false
+    fs.writeFileSync(path.join(tmp, "settings.json"), "{invalid json", "utf8");
+    const badOut = execFileSync(process.execPath, [path.join(ROOT, "hook.mjs"), "doctor"], {
+      env: { ...process.env, ASN_HOME: tmp },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    const badReport = JSON.parse(badOut);
+    assert.equal(badReport.ok, false);
+    assert.equal(badReport.config.ok, false);
+    assert.ok(badReport.config.error);
   });
 
   it("keeps packaged plugin bundles in sync and executable", () => {

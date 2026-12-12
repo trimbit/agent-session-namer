@@ -17,6 +17,7 @@ const LIB_DIR = fs.existsSync(path.join(HERE, "core.mjs"))
 
 const E = await import(pathToFileURL(path.join(LIB_DIR, "core.mjs")).href);
 const C = await import(pathToFileURL(path.join(LIB_DIR, "clients.mjs")).href);
+const H = await import(pathToFileURL(path.join(LIB_DIR, "hook.mjs")).href);
 
 let HOST = "antigravity";
 if (!E.PLATFORMS.includes(HOST)) HOST = "codex";
@@ -47,6 +48,14 @@ function readRecentErrors() {
   return out;
 }
 
+function readRecentActivityMap() {
+  const out = {};
+  for (const app of E.PLATFORMS) {
+    out[app] = H.readRecentActivity(app);
+  }
+  return out;
+}
+
 export function snapshot(host = HOST) {
   const cfg = E.loadConfig();
   const settings = {};
@@ -60,6 +69,7 @@ export function snapshot(host = HOST) {
     scope: [...E.SCOPED],
     hasPrevious: fs.existsSync(previousPath()),
     recentErrors: readRecentErrors(),
+    recentActivity: readRecentActivityMap(),
   };
 }
 

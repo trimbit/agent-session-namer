@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
-import { MODEL_RE, VERSION, codexHome, dataDir } from "./core.mjs";
+import { MODEL_RE, VERSION, clean, codexHome, dataDir, isSensitive } from "./core.mjs";
 
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
@@ -25,11 +25,15 @@ function isFile(p) {
 
 export function which(name) {
   const pathEnv = process.env.PATH || "";
-  const exts = IS_WIN ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";") : [""];
+  const rawExts = IS_WIN
+    ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)
+    : [""];
+  const hasExt = IS_WIN && rawExts.some((ext) => name.toLowerCase().endsWith(ext.toLowerCase()));
+  const exts = hasExt ? [""] : rawExts;
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue;
     for (const ext of exts) {
-      const candidate = path.join(dir, name.endsWith(ext) ? name : name + ext);
+      const candidate = path.join(dir, name + ext);
       if (isFile(candidate)) return candidate;
     }
   }
@@ -54,7 +58,7 @@ export function findCodex() {
       // ignore missing dir
     }
   }
-  const fromPath = which(IS_WIN ? "codex.exe" : "codex");
+  const fromPath = which("codex");
   if (fromPath) return fromPath;
 
   const extra = IS_MAC
@@ -71,7 +75,7 @@ export function findCodex() {
 }
 
 export function findAgy() {
-  const fromPath = which(IS_WIN ? "agy.exe" : "agy");
+  const fromPath = which("agy");
   if (fromPath) return fromPath;
 
   const extra = IS_WIN
@@ -307,6 +311,31 @@ function tomlValue(val) {
   return JSON.stringify(String(val));
 }
 
+export function needsTempCodexHome(parsed) {
+  return Boolean(
+    parsed &&
+      parsed.provider !== "openai" &&
+      parsed.config &&
+      (Object.keys(parsed.config.http_headers || {}).length > 0 ||
+        Object.keys(parsed.config.env_http_headers || {}).length > 0 ||
+        Boolean(parsed.config.fields?.experimental_bearer_token))
+  );
+}
+
+export function buildAgyPrintArgs(c, instructions, payload) {
+  return [
+    "--model",
+    c.model,
+    "--mode",
+    "plan",
+    "--sandbox",
+    "--disable-slash-commands",
+    "--print-timeout",
+    "40s",
+    `--print=${instructions}\n${payload}`,
+  ];
+}
+
 export async function runCodexExec(c, instructions, payload) {
   const exe = findCodex();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-codex-"));
@@ -332,13 +361,10 @@ export async function runCodexExec(c, instructions, payload) {
       c.model,
     ];
 
-    const hasHeaders =
-      parsed.provider !== "openai" &&
-      parsed.config &&
-      Object.keys(parsed.config.http_headers || {}).length > 0;
-
-    if (hasHeaders) {
-      // Keep provider http_headers in a 0600 temp CODEX_HOME instead of exposing via CLI flags.
+    if (needsTempCodexHome(parsed)) {
+      if (!/^[\w-]+$/.test(parsed.provider)) throw new Error("无效的 Codex provider");
+      // Keep provider secrets (http_headers / experimental_bearer_token) in a 0600 temp CODEX_HOME
+      // instead of exposing them via CLI -c flags.
       const homeTmp = path.join(tmp, "codex-home");
       fs.mkdirSync(homeTmp, { mode: 0o700 });
       const lines = [
@@ -356,6 +382,7 @@ export async function runCodexExec(c, instructions, payload) {
         "requires_openai_auth",
         "supports_websockets",
         "env_key",
+        "experimental_bearer_token",
       ]) {
         if (key in parsed.config.fields) {
           lines.push(`${key} = ${tomlValue(parsed.config.fields[key])}`);
@@ -431,26 +458,11 @@ export async function runAgyPrint(c, instructions, payload) {
   const exe = findAgy();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-agy-"));
   try {
-    const { stdout } = await runCommand(
-      exe,
-      [
-        "--print",
-        "--model",
-        c.model,
-        "--mode",
-        "plan",
-        "--sandbox",
-        "--disable-slash-commands",
-        "--print-timeout",
-        "40s",
-      ],
-      {
-        stdin: `${instructions}\n${payload}`,
-        cwd: tmp,
-        timeoutMs: 48_000,
-        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
-      }
-    );
+    const { stdout } = await runCommand(exe, buildAgyPrintArgs(c, instructions, payload), {
+      cwd: tmp,
+      timeoutMs: 48_000,
+      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+    });
     return stdout;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -572,4 +584,42 @@ export async function updateAgyTitle(conversationId, title, env = process.env) {
     { conversationId, annotations: { title } },
     env
   );
+}
+
+function sanitizeDiagnosticError(err) {
+  const msg = clean(err instanceof Error ? err.message : String(err || "")).slice(0, 200);
+  if (!msg || isSensitive(msg)) return "客户端检测失败";
+  return msg;
+}
+
+/**
+ * Return a secret-free diagnostic snapshot for Node, Codex CLI, and Antigravity CLI/API.
+ * Never exposes tokens, headers, local API origins, or credentials.
+ */
+export function diagnoseClients({
+  env = process.env,
+  findCodexFn = findCodex,
+  findAgyFn = findAgy,
+} = {}) {
+  let codex;
+  try {
+    codex = { ok: true, path: String(findCodexFn()) };
+  } catch (err) {
+    codex = { ok: false, error: sanitizeDiagnosticError(err) };
+  }
+
+  const hasLocalApi = Boolean(getAgyApiConfig(env));
+  let antigravity;
+  try {
+    antigravity = { ok: true, path: String(findAgyFn()), hasLocalApi };
+  } catch (err) {
+    antigravity = { ok: false, hasLocalApi, error: sanitizeDiagnosticError(err) };
+  }
+
+  return {
+    nodeVersion: process.version,
+    platform: process.platform,
+    codex,
+    antigravity,
+  };
 }

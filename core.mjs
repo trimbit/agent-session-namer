@@ -310,18 +310,90 @@ export function isGreeting(text) {
 }
 
 const SUBDIR_RE = /^(src|app|web|client|server|frontend|backend|packages)$/i;
+const DRIVE_ROOT_RE = /^[A-Za-z]:$/;
 const IGNORE_DIR_RE =
   /^(codex|work|new-chat|workspace|desktop|tmp|temp|临时会话|项目文件夹)$|^\d{4}-\d\d-\d\d$|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}|^[a-f0-9]{16,}$/i;
 
+function parseGitDirFile(filePath, ownerDir) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size > 4096) return "";
+    const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+    const match = raw.match(/^\s*gitdir\s*:\s*(.+?)\s*$/im);
+    if (!match) return "";
+    const gitDirRaw = match[1].replace(/^["']|["']$/g, "").trim();
+    if (!gitDirRaw) return "";
+    const resolved = path.resolve(ownerDir, gitDirRaw);
+    // Standard repo worktree: .../<repo>/.git/worktrees/<name>
+    const stdWt = resolved.match(/^(.*)[\\/]\.git[\\/]worktrees(?:[\\/]|$)/i);
+    if (stdWt && stdWt[1]) {
+      return path.basename(stdWt[1].replace(/[\\/]+$/, ""));
+    }
+    // Bare repo worktree: .../<repo>.git/worktrees/<name>
+    const bareWt = resolved.match(/[\\/]([^\\/]+?)\.git[\\/]worktrees(?:[\\/]|$)/i);
+    if (bareWt && bareWt[1]) {
+      return bareWt[1];
+    }
+    // Other .git pointer (e.g. submodule): use the directory containing .git
+    return path.basename(ownerDir);
+  } catch {
+    return "";
+  }
+}
+
+function detectGitRepoName(cwd) {
+  let dir;
+  try {
+    const resolved = path.resolve(cwd);
+    const stat = fs.statSync(resolved);
+    dir = stat.isDirectory() ? resolved : path.dirname(resolved);
+  } catch {
+    return "";
+  }
+
+  for (let depth = 0; depth < 32; depth++) {
+    const gitPath = path.join(dir, ".git");
+    try {
+      const st = fs.statSync(gitPath);
+      if (st.isDirectory()) {
+        return path.basename(dir);
+      }
+      if (st.isFile()) {
+        return parseGitDirFile(gitPath, dir) || path.basename(dir);
+      }
+    } catch {
+      // .git not present or inaccessible at this level
+    }
+    const parent = path.dirname(dir);
+    if (!parent || parent === dir) break;
+    dir = parent;
+  }
+  return "";
+}
+
 export function extractFolderHint(cwd = "") {
   if (!cwd || typeof cwd !== "string") return "";
-  const normalized = cwd.replace(/[\\/]+$/, "");
+  const trimmed = cwd.trim();
+  if (!trimmed) return "";
+
+  const gitName = detectGitRepoName(trimmed);
+  if (gitName && !DRIVE_ROOT_RE.test(gitName) && !IGNORE_DIR_RE.test(gitName)) {
+    return gitName;
+  }
+
+  const normalized = trimmed.replace(/[\\/]+$/, "");
   if (!normalized) return "";
-  const base = path.basename(normalized);
-  if (!base || IGNORE_DIR_RE.test(base)) return "";
+  const parts = normalized.split(/[\\/]+/).filter(Boolean);
+  const base = parts[parts.length - 1] || "";
+  if (!base || DRIVE_ROOT_RE.test(base) || IGNORE_DIR_RE.test(base)) return "";
   if (SUBDIR_RE.test(base)) {
-    const parent = path.basename(path.dirname(normalized));
-    if (parent && !SUBDIR_RE.test(parent) && !IGNORE_DIR_RE.test(parent)) {
+    const parent = parts[parts.length - 2] || "";
+    if (
+      parent &&
+      !DRIVE_ROOT_RE.test(parent) &&
+      !SUBDIR_RE.test(parent) &&
+      !IGNORE_DIR_RE.test(parent)
+    ) {
       return parent;
     }
     return "";
@@ -333,11 +405,14 @@ export function projectHint(c, text, cwdOrFolder = "") {
   const aliases = Object.keys(c.aliases || {}).sort((a, b) => b.length - a.length);
   const tail = cwdOrFolder
     ? [
-        path.basename(cwdOrFolder.replace(/[\\/]+$/, "")),
-        path.basename(path.dirname(cwdOrFolder.replace(/[\\/]+$/, ""))),
-      ]
-        .filter(Boolean)
-        .join(" ")
+        ...new Set(
+          [
+            extractFolderHint(cwdOrFolder),
+            path.basename(cwdOrFolder.replace(/[\\/]+$/, "")),
+            path.basename(path.dirname(cwdOrFolder.replace(/[\\/]+$/, ""))),
+          ].filter(Boolean)
+        ),
+      ].join(" ")
     : "";
 
   for (const source of [text, tail]) {

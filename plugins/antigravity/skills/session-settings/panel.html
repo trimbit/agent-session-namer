@@ -11,6 +11,7 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 .toggle{display:flex;align-items:center;cursor:pointer;gap:8px}.toggle input{appearance:none;background:#a4b4b0;width:37px;height:22px;border-radius:20px;position:relative;margin:0;flex:none;cursor:pointer}.toggle input:checked{background:var(--pine)}.toggle input:before{content:"";width:16px;height:16px;border-radius:50%;background:#fff;position:absolute;top:3px;left:3px;transition:transform .15s}.toggle input:checked:before{transform:translateX(15px)}.toggle input:disabled{opacity:.55}
 #template{font:14px/1.55 ui-monospace,Consolas,monospace}.tokens{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}.tokens button{padding:4px 8px;color:var(--pine);font-size:12px;background:var(--mint)}.tokens button:hover{background:#c3ead9}.inline{border-top:1px solid #e7edea;padding-top:14px}#previewBox{position:sticky;top:20px}.result{margin:14px 0 9px;border-radius:11px;background:linear-gradient(115deg,#e0f5e9,#eef5ee);padding:16px 14px}.result small{color:#29604f;font-weight:600;font-size:12px}#result{display:block;margin:7px 0 6px;overflow-wrap:anywhere;font-size:17px;font-weight:600;color:#123f36}.full{width:100%}.badge{color:#285e4b;font-size:12px;background:var(--mint);padding:4px 8px;border-radius:7px}.actions{position:sticky;bottom:0;padding:14px 0 10px;background:var(--bg);z-index:2;border-top:1px solid var(--line)}
 #aliases .row{gap:6px;margin-bottom:7px}#aliases input{margin:0;min-width:0}#aliases .del{padding:7px 9px;font-size:18px}#note{font-size:13px;overflow-wrap:anywhere;color:#08634d}#note.error,.error{color:var(--err)}#note:empty{display:none}.statusline{margin:8px auto;min-height:19px}.panelhint{margin:15px 6px;font-size:12px;color:var(--sub)}dialog{border:1px solid var(--line);border-radius:14px;padding:22px;max-width:min(400px,92%);color:var(--ink)}dialog::backdrop{background:#0e2f3560}dialog p{margin:12px 0 18px;overflow-wrap:anywhere}
+.activity-list{display:flex;flex-direction:column;gap:8px}.activity-item{border:1px solid #e7edea;border-radius:10px;padding:10px 12px;background:#fafcfa;display:flex;flex-direction:column;gap:5px}.activity-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--sub)}.activity-title{font-size:13.5px;font-weight:550;color:var(--ink);overflow-wrap:anywhere}.pill{display:inline-block;padding:2px 7px;border-radius:6px;font-size:11.5px;font-weight:600;line-height:1.45}.pill-client{background:#e8f0ee;color:#274a45}.pill-engine{font-family:ui-monospace,Consolas,monospace;background:#f0f3f2;color:#4a605e;font-weight:500}.pill-applied{background:var(--mint);color:#125a43}.pill-suggested{background:#e5f1fb;color:#1b5280}.pill-requested{background:#eef2f1;color:#415956}.pill-changed{background:#fff1e4;color:#8e4914}.activity-time{margin-left:auto;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}#init{padding:40px;text-align:center}.mini{display:none}
 @media(max-width:1030px){.layout{grid-template-columns:minmax(360px,1fr) 300px;gap:15px;padding-top:12px}nav{position:static;grid-column:1/-1;display:flex;align-items:center;gap:4px;overflow:auto}nav button{width:auto;gap:7px;margin:0}nav .eyebrow,nav .panelhint{display:none}}
 @media(max-width:740px){.layout{grid-template-columns:100%;padding-bottom:100px}.bar,.layout{width:93%}nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}nav button{justify-content:center;padding:7px 0;font-size:12px;gap:4px}nav .dot{margin:0}nav .mono{display:none}header .bar{height:58px}.brand{font-size:16px}.version{display:none}.card{padding:16px;margin-bottom:12px}.split{gap:10px}#previewBox{position:static;grid-row:3}.actions{position:fixed;bottom:0;left:0;width:100%;padding:9px 3%;box-shadow:0 -3px 12px #22382b08}.actions .row{gap:6px}.actions button{padding:9px 10px}.actions .statusline{margin:0;min-height:0}.mini{display:inline}input:not([type=checkbox]),select,textarea{font-size:16px}#template{font-size:15px}}
@@ -51,6 +52,7 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 </section></div>
 <section class="card stack"><div class="row between"><h2>项目别名词典</h2><button id="add" type="button" class="text">＋ 新增别名</button></div><small>全局共用。左侧填仓库名或关键词，右侧填正式项目名。</small>
 <div id="aliases"></div></section>
+<section class="card stack" id="activityCard"><div class="row between"><h2>最近命名记录</h2><span class="badge" id="activityCount">0 条</span></div><small>仅保留最近 10 条脱敏记录，绝不保存原始对话内容或密钥。</small><div id="activityList" class="activity-list"></div></section>
 <div class="actions"><div class="row"><button type="button" class="text" id="reset">恢复默认</button><button type="button" class="text" id="restore" hidden>回滚上一版</button><button type="button" class="mini outline" id="jump">去试写</button><button type="button" class="right" id="cancel">放弃修改</button><button type="button" id="save" class="primary">保存设置</button></div><div class="statusline" role="status"><div id="note"></div></div></div>
 </main>
 <aside id="previewBox"><section class="card stack"><div class="row between"><h2>试写标题</h2><span class="badge" id="previewBadge"></span></div>
@@ -69,7 +71,7 @@ if(token){sessionStorage.setItem('asn-key',token);history.replaceState(null,'',l
 const apps={global:"全局默认",codex:"Codex",antigravity:"Antigravity"};
 const tags=['◎','CX','AG'];
 const allClients=['codex','antigravity'];
-let host='codex',selected='global',saved,draft,defaults,keys,revision,hasPrevious=false,recentErrors={};
+let host='codex',selected='global',saved,draft,defaults,keys,revision,hasPrevious=false,recentErrors={},recentActivity={};
 let dirty=false,timer,sequence=0,closed=false,heartbeat,saving=false;
 const clone=o=>JSON.parse(JSON.stringify(o));
 
@@ -192,6 +194,49 @@ function renderRecentError(){
   box.hidden=false;
 }
 
+const statusLabels={applied:'已应用',suggested:'建议标题',requested:'已注入规则',changed:'手改停手'};
+const reasonLabels={manual_edit:'检测到手动改名',concurrent_edit:'并发手动改名',no_local_api:'本机接口不可用'};
+function renderRecentActivity(){
+  const list=$('activityList');list.replaceChildren();
+  const clients=selected==='global'?allClients:[selected];
+  const entries=[];
+  for(const a of clients){
+    for(const item of recentActivity[a]||[]){
+      if(item&&typeof item==='object')entries.push({...item,app:a});
+    }
+  }
+  entries.sort((x,y)=>(y.time||0)-(x.time||0));
+  const items=entries.slice(0,10);
+  $('activityCount').textContent=items.length+' 条';
+  if(!items.length){
+    const empty=document.createElement('small');
+    empty.textContent='暂无命名记录，触发会话命名后会在这里展示最近 10 条脱敏状态。';
+    list.append(empty);
+    return;
+  }
+  for(const item of items){
+    const row=document.createElement('div');row.className='activity-item';
+    const meta=document.createElement('div');meta.className='activity-meta';
+    const clientBadge=document.createElement('span');clientBadge.className='pill pill-client';clientBadge.textContent=apps[item.app]||item.app;
+    const st=item.status||'requested';
+    const statusBadge=document.createElement('span');statusBadge.className='pill pill-'+(statusLabels[st]?st:'requested');statusBadge.textContent=statusLabels[st]||st;
+    meta.append(clientBadge,statusBadge);
+    if(item.engine){
+      const eng=document.createElement('span');eng.className='pill pill-engine';eng.textContent=item.engine;
+      meta.append(eng);
+    }
+    const ts=document.createElement('span');ts.className='activity-time';
+    ts.textContent=item.time?new Date(item.time*1000).toLocaleString():'';
+    meta.append(ts);
+    const titleEl=document.createElement('div');titleEl.className='activity-title';
+    const fallbackText=st==='changed'?'已保护手动标题，未覆盖':st==='requested'?'已注入命名规则，等待会话模型改名':'（无标题）';
+    const reasonText=item.reason?(reasonLabels[item.reason]||item.reason):'';
+    titleEl.textContent=item.title||(reasonText?fallbackText+' · '+reasonText:fallbackText);
+    row.append(meta,titleEl);
+    list.append(row);
+  }
+}
+
 function configMode(){
   const c=current(),mode=c.engine,online=mode==='client'||mode==='api';
   $('max_chars').closest('label').hidden=!online;
@@ -214,7 +259,7 @@ function configMode(){
 }
 
 function render(){
-  nav();sync();renderChoices();renderRecentError();
+  nav();sync();renderChoices();renderRecentError();renderRecentActivity();
   const c=current(),isGlobal=selected==='global',own=special(selected);
   $('heading').textContent=apps[selected];
   $('inheritBox').hidden=isGlobal;
@@ -270,7 +315,7 @@ async function trial(manual,id){
 
 function receive(j){
   saved=clone(j.settings);draft=clone(saved);defaults=j.defaults;revision=j.revision;
-  keys=j.scope;host=j.host;hasPrevious=Boolean(j.hasPrevious);recentErrors=j.recentErrors||{};
+  keys=j.scope;host=j.host;hasPrevious=Boolean(j.hasPrevious);recentErrors=j.recentErrors||{};recentActivity=j.recentActivity||{};
   if(j.version)$('ver').textContent=j.version;
   dirty=false;
 }

@@ -5,7 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { parseCodexProviderToml } from "../clients.mjs";
+import { resolveHookCommand } from "../build.mjs";
+import {
+  buildAgyPrintArgs,
+  diagnoseClients,
+  needsTempCodexHome,
+  parseCodexProviderToml,
+} from "../clients.mjs";
 import {
   DEFAULT,
   cloneDefaults,
@@ -17,9 +23,11 @@ import {
   loadConfig,
   migrate,
   parseModelOutput,
+  projectHint,
   saveConfig,
   validate,
 } from "../core.mjs";
+import { installLocal } from "../scripts/install-local.mjs";
 
 describe("core config, migration & title parsing", () => {
   let tmp;
@@ -185,5 +193,189 @@ requires_openai_auth = false
     assert.equal(parsed.config.fields.base_url, "https://proxy.example/v1");
     assert.equal(parsed.config.fields.requires_openai_auth, false);
     assert.equal(parsed.config.http_headers["x-api-key"], "demo-secret");
+    assert.equal(needsTempCodexHome(parsed), true);
+
+    // Provider with only experimental_bearer_token must also trigger 0600 temp CODEX_HOME isolation
+    const bearerToml = `
+model_provider = "corp"
+
+[model_providers.corp]
+name = "Corp Proxy"
+base_url = "https://corp.example/v1"
+experimental_bearer_token = "bearer-secret-123"
+`;
+    const bearerParsed = parseCodexProviderToml(bearerToml);
+    assert.equal(bearerParsed.provider, "corp");
+    assert.equal(bearerParsed.config.fields.experimental_bearer_token, "bearer-secret-123");
+    assert.equal(needsTempCodexHome(bearerParsed), true);
+
+    const plainToml = `
+model_provider = "local"
+
+[model_providers.local]
+base_url = "http://127.0.0.1:11434/v1"
+`;
+    assert.equal(needsTempCodexHome(parseCodexProviderToml(plainToml)), false);
+
+    // agy --print must attach prompt via --print=... after other flags
+    const agyArgs = buildAgyPrintArgs({ model: "gemini-4-hydrogen-low" }, "INST", "PAYLOAD");
+    assert.equal(agyArgs[0], "--model");
+    assert.equal(agyArgs[1], "gemini-4-hydrogen-low");
+    assert.equal(agyArgs[agyArgs.length - 1], "--print=INST\nPAYLOAD");
+  });
+
+  it("detects Git repo root from nested directories and worktree .git files", () => {
+    // 1. Standard repo with .git directory and deeply nested subdirectory
+    const repoRoot = path.join(tmp, "agent-session-namer");
+    const nestedDir = path.join(repoRoot, "docs", "guides", "deep");
+    fs.mkdirSync(path.join(repoRoot, ".git"), { recursive: true });
+    fs.mkdirSync(nestedDir, { recursive: true });
+    assert.equal(extractFolderHint(nestedDir), "agent-session-namer");
+    assert.equal(extractFolderHint(repoRoot), "agent-session-namer");
+
+    // 2. Git worktree (.git file with absolute gitdir: .../.git/worktrees/<name>)
+    const absWorktree = path.join(tmp, "2026-12-13");
+    const absWtSubdir = path.join(absWorktree, "packages", "ui");
+    fs.mkdirSync(absWtSubdir, { recursive: true });
+    fs.writeFileSync(
+      path.join(absWorktree, ".git"),
+      `gitdir: ${path.join(repoRoot, ".git", "worktrees", "wt-fix-1")}\n`,
+      "utf8"
+    );
+    assert.equal(extractFolderHint(absWorktree), "agent-session-namer");
+    assert.equal(extractFolderHint(absWtSubdir), "agent-session-namer");
+
+    // 3. Git worktree with relative gitdir path
+    const relWorktree = path.join(tmp, "wt-rel");
+    const relWtSubdir = path.join(relWorktree, "internal", "api");
+    fs.mkdirSync(relWtSubdir, { recursive: true });
+    fs.writeFileSync(
+      path.join(relWorktree, ".git"),
+      "gitdir: ../agent-session-namer/.git/worktrees/wt-rel\n",
+      "utf8"
+    );
+    assert.equal(extractFolderHint(relWtSubdir), "agent-session-namer");
+
+    // 4. Bare repo worktree (<repo>.git/worktrees/<name>)
+    const bareWorktree = path.join(tmp, "wt-bare");
+    fs.mkdirSync(bareWorktree, { recursive: true });
+    fs.writeFileSync(
+      path.join(bareWorktree, ".git"),
+      `gitdir: ${path.join(tmp, "muse-go.git", "worktrees", "wt-bare")}\n`,
+      "utf8"
+    );
+    assert.equal(extractFolderHint(bareWorktree), "muse-go");
+
+    // 5. Malformed .git file falls back safely without throwing
+    const badGitRepo = path.join(tmp, "fallback-app");
+    fs.mkdirSync(badGitRepo, { recursive: true });
+    fs.writeFileSync(path.join(badGitRepo, ".git"), "not a valid gitdir pointer", "utf8");
+    assert.equal(extractFolderHint(badGitRepo), "fallback-app");
+
+    // 6. Alias matching via projectHint works from deep subdir & worktree
+    const cfg = { ...cloneDefaults(), aliases: { "agent-session-namer": "会话命名助手" } };
+    assert.equal(projectHint(cfg, "修复测试", absWtSubdir), "会话命名助手");
+
+    // 7. Cross-platform Windows path string fallback
+    assert.equal(extractFolderHint("C:\\Users\\dev\\muse-go\\server"), "muse-go");
+    assert.equal(extractFolderHint("C:\\src"), "");
+  });
+
+  it("returns secret-free client diagnostics via diagnoseClients()", () => {
+    const fakeSecret = "super-secret-csrf-token-1234567890";
+    const okDiag = diagnoseClients({
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:5387",
+        ANTIGRAVITY_CSRF_TOKEN: fakeSecret,
+      },
+      findCodexFn: () => "/opt/homebrew/bin/codex",
+      findAgyFn: () => "/Users/dev/.local/bin/agy",
+    });
+    assert.equal(okDiag.nodeVersion, process.version);
+    assert.equal(okDiag.platform, process.platform);
+    assert.deepEqual(okDiag.codex, { ok: true, path: "/opt/homebrew/bin/codex" });
+    assert.deepEqual(okDiag.antigravity, {
+      ok: true,
+      path: "/Users/dev/.local/bin/agy",
+      hasLocalApi: true,
+    });
+    const serializedOk = JSON.stringify(okDiag);
+    assert.doesNotMatch(serializedOk, new RegExp(fakeSecret));
+    assert.doesNotMatch(serializedOk, /5387/);
+
+    const errDiag = diagnoseClients({
+      env: {},
+      findCodexFn: () => {
+        throw new Error("未找到 Codex CLI");
+      },
+      findAgyFn: () => {
+        throw new Error("debug token=sk-1234567890abcdef leaked");
+      },
+    });
+    assert.deepEqual(errDiag.codex, { ok: false, error: "未找到 Codex CLI" });
+    assert.equal(errDiag.antigravity.ok, false);
+    assert.equal(errDiag.antigravity.hasLocalApi, false);
+    assert.doesNotMatch(JSON.stringify(errDiag), /sk-1234567890abcdef/);
+  });
+
+  it("keeps hooks.json commands cross-platform safe and installs/refreshes cleanly", () => {
+    const agyCmd = resolveHookCommand("antigravity");
+    const codexCmd = resolveHookCommand("codex");
+    assert.equal(agyCmd, "node ./hook.mjs antigravity");
+    assert.equal(codexCmd, 'node "${PLUGIN_ROOT}/hook.mjs" codex');
+    // Must not inject POSIX-only PATH= or export syntax that breaks Windows cmd /c
+    assert.doesNotMatch(agyCmd, /\bPATH=|\bexport\b/);
+    assert.doesNotMatch(codexCmd, /\bPATH=|\bexport\b/);
+
+    let buildCount = 0;
+    const calls = [];
+    const res = installLocal({
+      buildFn: () => {
+        buildCount += 1;
+      },
+      findAgyFn: () => "/usr/local/bin/agy",
+      findCodexFn: () => "/usr/local/bin/codex",
+      runCliFn: (exe, args) => {
+        calls.push([path.basename(exe), ...args]);
+        if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "list") {
+          return {
+            ok: true,
+            status: 0,
+            stdout: "MARKETPLACE ROOT\nsession-namer /old/other/path\n",
+            stderr: "",
+            error: "",
+          };
+        }
+        return { ok: true, status: 0, stdout: "", stderr: "", error: "" };
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(buildCount, 1);
+    assert.equal(res.results.antigravity.status, "refreshed");
+    assert.equal(res.results.codex.status, "refreshed");
+    assert.ok(calls.some((c) => c[0] === "agy" && c[2] === "uninstall"));
+    assert.ok(calls.some((c) => c[0] === "agy" && c[2] === "install"));
+    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "remove"));
+    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "marketplace" && c[3] === "remove"));
+    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "marketplace" && c[3] === "add"));
+    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "add"));
+
+    // First-time install where uninstall/remove returns not-found must still succeed
+    const freshRes = installLocal({
+      buildFn: () => {},
+      findAgyFn: () => "/usr/local/bin/agy",
+      findCodexFn: () => {
+        throw new Error("未找到 Codex CLI");
+      },
+      runCliFn: (_exe, args) => {
+        if (args[1] === "uninstall") {
+          return { ok: false, status: 1, stdout: "", stderr: "not installed", error: "" };
+        }
+        return { ok: true, status: 0, stdout: "", stderr: "", error: "" };
+      },
+    });
+    assert.equal(freshRes.ok, true);
+    assert.equal(freshRes.results.antigravity.status, "installed");
+    assert.equal(freshRes.results.codex.status, "skipped");
   });
 });

@@ -10,6 +10,8 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "panel": "node panel.mjs"
+    "panel": "node panel.mjs",
+    "doctor": "node hook.mjs doctor",
+    "install:local": "node scripts/install-local.mjs"
   }
 }

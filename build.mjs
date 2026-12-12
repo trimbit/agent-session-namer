@@ -11,9 +11,38 @@ import zlib from "node:zlib";
 import { VERSION } from "./core.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const NAME = "agent-session-namer";
-const MARKET = "session-namer";
+export const PLUGIN_NAME = "agent-session-namer";
+export const MARKETPLACE_NAME = "session-namer";
+const NAME = PLUGIN_NAME;
+const MARKET = MARKETPLACE_NAME;
 const TITLE = "会话命名助手";
+
+/**
+ * Common macOS directories where Node.js is installed (Homebrew / local) but may
+ * be absent from GUI launchd default PATH (`/usr/bin:/bin:/usr/sbin:/sbin`).
+ */
+export const MACOS_GUI_FALLBACK_DIRS = Object.freeze([
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+]);
+
+/**
+ * Build a portable hook command string safe for both Unix `sh -c` and Windows `cmd /c`.
+ * Note: Antigravity's `hooks.json` schema has only a single `command` string (strict protojson;
+ * no OS-specific command field) executed via `sh -c` on Unix and `cmd /c` on Windows.
+ * Injecting POSIX `PATH=...` or `export` syntax breaks Windows `cmd /c` (`PATH` is a cmd builtin
+ * that absorbs the rest of the line), so committed bundles always emit clean `node ...` commands.
+ */
+export function resolveHookCommand(app, { nodeBin = "node" } = {}) {
+  const bin = /\s/.test(nodeBin) ? `"${nodeBin}"` : nodeBin;
+  if (app === "antigravity") {
+    return `${bin} ./hook.mjs antigravity`;
+  }
+  if (app === "codex") {
+    return `${bin} "\${PLUGIN_ROOT}/hook.mjs" codex`;
+  }
+  throw new Error(`未知客户端: ${app}`);
+}
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -78,7 +107,7 @@ function put(relPath, content) {
     return;
   }
   const text = typeof content === "string" ? content : JSON.stringify(content, null, 2);
-  fs.writeFileSync(full, text.replace(/\s+$/, "") + "\n", "utf8");
+  fs.writeFileSync(full, text.replace(/\r\n/g, "\n").replace(/\s+$/, "") + "\n", "utf8");
 }
 
 function readRoot(name) {
@@ -129,7 +158,7 @@ export function build() {
           PreInvocation: [
             {
               type: "command",
-              command: "node ./hook.mjs antigravity",
+              command: resolveHookCommand("antigravity"),
               timeout: 70,
             },
           ],
@@ -143,7 +172,7 @@ export function build() {
               hooks: [
                 {
                   type: "command",
-                  command: 'node "${PLUGIN_ROOT}/hook.mjs" codex',
+                  command: resolveHookCommand("codex"),
                   timeout: 70,
                 },
               ],

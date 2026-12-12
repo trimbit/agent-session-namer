@@ -29,12 +29,15 @@ import {
   loadConfig,
   projectHint,
   readJsonIfExists,
+  settingsPath,
   writeAtomic,
 } from "./core.mjs";
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AGY_ID_RE = /^[A-Za-z0-9._-]{4,128}$/;
+const MAX_RECENT_ACTIVITY = 10;
+const ACTIVITY_STATUSES = new Set(["applied", "suggested", "requested", "changed"]);
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -49,6 +52,61 @@ export function statePathFor(app, sid) {
     throw new Error("Invalid event");
   }
   return path.join(dataDir(), "sessions", app, `${sha256(sid)}.json`);
+}
+
+export function recentActivityPath(app) {
+  if (!PLATFORMS.includes(app)) {
+    throw new Error("未知客户端");
+  }
+  return path.join(dataDir(), `recent-${app}.json`);
+}
+
+export function readRecentActivity(app) {
+  if (!PLATFORMS.includes(app)) return [];
+  try {
+    const raw = readJsonIfExists(recentActivityPath(app));
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((item) => item && typeof item === "object")
+      .slice(0, MAX_RECENT_ACTIVITY)
+      .map((item) => ({
+        time: Number(item.time || 0),
+        status: clean(String(item.status || "")).slice(0, 24),
+        title: clean(String(item.title || "")).slice(0, 100),
+        engine: clean(String(item.engine || "")).slice(0, 24),
+        reason: clean(String(item.reason || "")).slice(0, 64),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function recordActivity(app, { status, title = "", engine = "", reason = "" }) {
+  if (!PLATFORMS.includes(app) || !ACTIVITY_STATUSES.has(status)) return;
+  try {
+    const entry = {
+      time: Math.floor(Date.now() / 1000),
+      status,
+      title: clean(String(title || "")).slice(0, 100),
+      engine: clean(String(engine || "")).slice(0, 24),
+      reason: clean(String(reason || "")).slice(0, 64),
+    };
+    const prev = readRecentActivity(app);
+    writeAtomic(recentActivityPath(app), [entry, ...prev].slice(0, MAX_RECENT_ACTIVITY));
+  } catch {
+    // never break host event on activity logging failure
+  }
+}
+
+function resolveEngineLabel(app, explicitEngine) {
+  if (typeof explicitEngine === "string" && explicitEngine.trim()) {
+    return explicitEngine.trim();
+  }
+  try {
+    return effective(loadConfig(), app).engine || "";
+  } catch {
+    return "";
+  }
 }
 
 function sanitizeSid(app, sid) {
@@ -186,6 +244,7 @@ export async function applyRename(
     waitBackoffMs = [],
     prior = undefined,
     turn = undefined,
+    engine = undefined,
     deps = {},
   } = {}
 ) {
@@ -193,6 +252,7 @@ export async function applyRename(
   const title = sanitizeTitle(rawTitle);
   const statePath = statePathFor(app, sid);
   const prev = prior !== undefined ? prior : readJsonIfExists(statePath);
+  const engineLabel = resolveEngineLabel(app, engine);
 
   if (app === "codex") {
     const rpcRunner = deps.withCodexRpc || withCodexRpc;
@@ -235,6 +295,12 @@ export async function applyRename(
       if (outcome.title) record.title = outcome.title;
       if (turn) record.turn = turn;
       writeAtomic(statePath, record);
+      recordActivity(app, {
+        status: outcome.status,
+        title: outcome.status === "applied" ? outcome.title : "",
+        engine: engineLabel,
+        reason: outcome.reason || "",
+      });
     }
     return outcome;
   }
@@ -250,6 +316,12 @@ export async function applyRename(
       if (turn) info.turn = turn;
       writeAtomic(statePath, info);
       writeAtomic(path.join(path.dirname(statePath), "latest.json"), info);
+      recordActivity(app, {
+        status: "suggested",
+        title,
+        engine: engineLabel,
+        reason: "no_local_api",
+      });
       return info;
     }
 
@@ -262,6 +334,12 @@ export async function applyRename(
       const record = { status: "changed" };
       if (turn) record.turn = turn;
       writeAtomic(statePath, record);
+      recordActivity(app, {
+        status: "changed",
+        title: "",
+        engine: engineLabel,
+        reason: "manual_edit",
+      });
       return { status: "changed", reason: "manual_edit", current: old };
     }
     if (title !== old) {
@@ -270,6 +348,12 @@ export async function applyRename(
     const record = { status: "applied", title };
     if (turn) record.turn = turn;
     writeAtomic(statePath, record);
+    recordActivity(app, {
+      status: "applied",
+      title,
+      engine: engineLabel,
+      reason: "",
+    });
     return { status: "applied", title };
   }
 
@@ -306,7 +390,7 @@ async function generateAndRename(app, sid, prompt, cwd, c, prior, turn, deps = {
 
       const old = thread.name || "";
       if (prior?.title && c.protect && prior.title !== old) {
-        return { status: "changed" };
+        return { status: "changed", reason: "manual_edit" };
       }
       const title = await gen(c, "codex", prompt, cwd);
       if (!title) return null;
@@ -314,7 +398,7 @@ async function generateAndRename(app, sid, prompt, cwd, c, prior, turn, deps = {
       // Re-read to guard against concurrent manual rename during generation
       const latest = (await rpc("thread/read", { threadId: sid }))?.thread?.name || "";
       if (latest !== old) {
-        return { status: "changed" };
+        return { status: "changed", reason: "concurrent_edit" };
       }
       if (title !== old) {
         await rpc("thread/name/set", { threadId: sid, name: title });
@@ -332,21 +416,21 @@ async function generateAndRename(app, sid, prompt, cwd, c, prior, turn, deps = {
     if (!hasApi) {
       const title = await gen(c, "antigravity", prompt, cwd);
       if (!title) return null;
-      return { status: "suggested", title };
+      return { status: "suggested", title, reason: "no_local_api" };
     }
 
     const conv = await getConv(sid, env);
     if (conv?.metadata?.parentConversationId) return null;
     const old = conv?.annotations?.title || "";
     if (prior?.title && c.protect && prior.title !== old) {
-      return { status: "changed" };
+      return { status: "changed", reason: "manual_edit" };
     }
     const title = await gen(c, "antigravity", prompt, cwd);
     if (!title) return null;
 
     const after = (await getConv(sid, env))?.annotations?.title || "";
     if (after !== old) {
-      return { status: "changed" };
+      return { status: "changed", reason: "concurrent_edit" };
     }
     if (title !== old) {
       await setTitle(sid, title, env);
@@ -420,15 +504,28 @@ export async function handleHook(app, event, deps = {}) {
       const marker = { status: "requested" };
       if (turn) marker.turn = turn;
       writeAtomic(statePath, marker);
+      recordActivity(app, {
+        status: "requested",
+        title: "",
+        engine: "host",
+        reason: "",
+      });
       return response;
     }
 
     const result = await generateAndRename(app, sid, prompt.trim(), cwd, c, prior, turn, deps);
     if (!result) return {};
 
-    const record = { ...result };
+    const record = { status: result.status };
+    if (result.title) record.title = result.title;
     if (turn) record.turn = turn;
     writeAtomic(statePath, record);
+    recordActivity(app, {
+      status: result.status,
+      title: result.title || "",
+      engine: c.engine,
+      reason: result.reason || "",
+    });
 
     if (result.status === "suggested") {
       writeAtomic(path.join(path.dirname(statePath), "latest.json"), record);
@@ -484,6 +581,128 @@ async function readStdinText() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+function readSafeErrors() {
+  const out = {};
+  for (const app of PLATFORMS) {
+    try {
+      const err = readJsonIfExists(path.join(dataDir(), `error-${app}.json`));
+      if (err && typeof err === "object") {
+        out[app] = {
+          type: clean(String(err.type || "Error")).slice(0, 40),
+          stage: clean(String(err.stage || "")).slice(0, 40),
+          message: clean(String(err.message || "")).slice(0, 120),
+          time: Number(err.time || 0),
+        };
+      }
+    } catch {
+      out[app] = {
+        type: "ParseError",
+        stage: "doctor",
+        message: "corrupt error file",
+        time: 0,
+      };
+    }
+  }
+  return out;
+}
+
+export async function runDoctor(deps = {}) {
+  const env = deps.env || process.env;
+  const home = deps.homeDir || os.homedir();
+  const cfgPath = settingsPath();
+
+  let config;
+  try {
+    const cfg = loadConfig();
+    config = {
+      ok: true,
+      path: cfgPath,
+      exists: fs.existsSync(cfgPath),
+      enabled: Boolean(cfg.enabled),
+      engine: cfg.engine,
+      frequency: cfg.frequency,
+      protect: Boolean(cfg.protect),
+      disabled: [...cfg.disabled],
+      platforms: { ...cfg.platforms },
+    };
+  } catch (err) {
+    config = {
+      ok: false,
+      path: cfgPath,
+      exists: fs.existsSync(cfgPath),
+      error: clean(String(err?.message || "Invalid config")).slice(0, 120),
+    };
+  }
+
+  let clients;
+  try {
+    let diagnoseFn = deps.diagnoseClients;
+    if (!diagnoseFn) {
+      const clientsMod = await import("./clients.mjs");
+      diagnoseFn = clientsMod.diagnoseClients;
+    }
+    if (typeof diagnoseFn === "function") {
+      clients = await Promise.resolve(diagnoseFn(env));
+    } else {
+      clients = {
+        nodeVersion: process.version,
+        platform: process.platform,
+        codex: { ok: false, error: "diagnoseClients unavailable" },
+        antigravity: {
+          ok: false,
+          hasLocalApi: Boolean(getAgyApiConfig(env)),
+          error: "diagnoseClients unavailable",
+        },
+      };
+    }
+  } catch (err) {
+    clients = {
+      nodeVersion: process.version,
+      platform: process.platform,
+      error: clean(String(err?.message || "diagnoseClients failed")).slice(0, 120),
+    };
+  }
+
+  const agyPluginDir = path.join(home, ".gemini", "config", "plugins", "agent-session-namer");
+  const codexBase = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(home, ".codex");
+  const codexPluginDir = path.join(
+    codexBase,
+    "plugins",
+    "cache",
+    "session-namer",
+    "agent-session-namer",
+    "local"
+  );
+
+  const inspectPlugin = (dir) => ({
+    installed: fs.existsSync(dir),
+    hasHook: fs.existsSync(path.join(dir, "hook.mjs")),
+    path: dir,
+  });
+
+  const plugins = {
+    antigravity: inspectPlugin(agyPluginDir),
+    codex: inspectPlugin(codexPluginDir),
+  };
+
+  const recentErrors = readSafeErrors();
+  const recentActivity = {
+    codex: readRecentActivity("codex").length,
+    antigravity: readRecentActivity("antigravity").length,
+  };
+
+  return {
+    ok: Boolean(config.ok),
+    nodeVersion: process.version,
+    platform: process.platform,
+    config,
+    clients,
+    plugins,
+    recentErrors,
+    recentActivity,
+  };
+}
+
 async function runRenameCli(argv) {
   const app = argv[0];
   const title = argv[1];
@@ -504,12 +723,28 @@ async function runRenameCli(argv) {
     protect: c.protect,
     force,
     checkSince: false,
+    engine: c.engine,
   });
   process.stdout.write(JSON.stringify(outcome) + "\n");
 }
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === "doctor") {
+    try {
+      const report = await runDoctor();
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    } catch (err) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: clean(err?.message || "doctor failed").slice(0, 120),
+        }) + "\n"
+      );
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (args[0] === "rename") {
     try {
       await runRenameCli(args.slice(1));
