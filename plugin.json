@@ -1,0 +1,10 @@
+{
+  "name": "agent-session-namer",
+  "version": "1.0.0",
+  "description": "Custom local or model-assisted titles for Codex. Includes Windows companion adapters.",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json"
+    }
+  }
+}

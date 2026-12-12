@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"${PLUGIN_ROOT}/app.py\" hook",
+            "async": true,
+            "timeout": 100
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.log
+*.sqlite*
+settings.json
+.env*
+*.bak
+*.zip
+build/
+dist/
+.ruff_cache/
