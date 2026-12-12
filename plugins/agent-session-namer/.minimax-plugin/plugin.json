@@ -1,6 +1,6 @@
 {
   "name": "agent-session-namer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "按自定义规则生成会话标题建议",
   "schemaVersion": 1,
   "displayName": "会话命名助手",
@@ -13,6 +13,7 @@
   "apps": [],
   "mcpServers": [],
   "skills": [
-    "skills/session-title/SKILL.md"
+    "skills/session-title/SKILL.md",
+    "skills/session-settings/SKILL.md"
   ]
 }

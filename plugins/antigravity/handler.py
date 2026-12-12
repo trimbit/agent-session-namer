@@ -1,7 +1,13 @@
 """One invocation per host event. No daemon and no desktop storage access."""
 
 from __future__ import annotations
-import hashlib, json, os, sys, time, uuid
+
+import hashlib
+import json
+import os
+import sys
+import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,6 +24,14 @@ def notify(app, title):
     # No chat history injection. These hosts can optionally surface a status notice.
     if app in ("minimax", "workbuddy"):
         return {"systemMessage": "建议标题 · " + title}
+    if app == "zcode":
+        # Avoid injecting any user-derived text into the agent context.
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": "本次会话的标题建议已在本地生成。仅当用户主动要求查看标题时使用 session-title 技能。",
+            }
+        }
     return {}
 
 
@@ -29,7 +43,7 @@ def write_atomic(path, obj):
     os.replace(f.name, path)
 
 
-def native(sid, prompt, folder, c, delay):
+def native(sid, prompt, folder, c, delay, prior=None):
     from codex_rpc import server
 
     sid = str(uuid.UUID(sid))
@@ -50,6 +64,8 @@ def native(sid, prompt, folder, c, delay):
         if t.get("ephemeral") or t.get("archived") or t["createdAt"] < int(since.read_text("ascii")):
             return None
         old = t.get("name") or ""
+        if prior and c.get("protect", True) and prior.get("title") != old:
+            return {"status": "changed"}
         title = E.generate(c, "codex", prompt, folder)
         if not title:
             return None
@@ -70,10 +86,11 @@ def hook(app, event, delay=8):
     if app == "antigravity" and (event.get("invocationNum") or 0) > 1:
         return {}
     path = path_for(app, sid)
-    if path.exists():
+    c = E.effective(E.config(), app)
+    dynamic = c.get("frequency") == "dynamic"
+    if path.exists() and not dynamic:
         return {}
-    c = E.config()
-    if app in c["disabled"]:
+    if not c["enabled"] or app in c["disabled"]:
         return {}
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     lock = path.with_suffix(".lock")
@@ -84,18 +101,26 @@ def hook(app, event, delay=8):
     except FileExistsError:
         return {}
     try:
-        if path.exists():
+        prior = json.loads(path.read_text("utf8")) if path.exists() else None
+        if prior and (not dynamic or prior.get("status") == "changed"):
+            return {}
+        turn = event.get("turn_id") or event.get("turnId")
+        if prior and turn and prior.get("turn") == turn:
             return {}
         folder = Path(event.get("cwd") or "").name
         if app == "codex":
-            result = native(sid, prompt.strip(), folder, c, delay)
+            result = native(sid, prompt.strip(), folder, c, delay, prior)
             if result:
+                if turn:
+                    result["turn"] = turn
                 write_atomic(path, result)
             return {}
         title = E.generate(c, app, prompt.strip(), folder)
         if not title:
             return {}
         info = {"status": "suggested", "title": title}
+        if turn:
+            info["turn"] = turn
         write_atomic(path, info)
         write_atomic(path.parent / "latest.json", info)
         return notify(app, title)

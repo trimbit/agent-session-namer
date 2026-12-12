@@ -18,5 +18,10 @@
   "disabled": [],
   "max_chars": 1800,
   "endpoint": "http://127.0.0.1:11434/v1",
-  "key_env": "ASN_API_KEY"
+  "key_env": "ASN_API_KEY",
+  "language": "简体中文",
+  "frequency": "once",
+  "enabled": true,
+  "protect": true,
+  "overrides": {}
 }

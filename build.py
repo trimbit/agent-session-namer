@@ -51,11 +51,21 @@ def build(exclude=()):
         path = Path("plugins") / (NAME if app == "minimax" else app)
         m = dict(
             name=NAME,
-            version="2.0.0",
+            version="2.1.0",
             description="自动设置 Codex 标题" if app == "codex" else "按自定义规则生成会话标题建议",
         )
         put(path / "skills/session-title/SKILL.md", (ROOT / "title-skill.md").read_text("utf8"))
+        for source, target in [
+            ("settings-skill.md", "SKILL.md"),
+            ("panel.py", "panel.py"),
+            ("panel.html", "panel.html"),
+        ]:
+            put(
+                path / "skills/session-settings" / target,
+                (ROOT / source).read_text("utf8").replace("__HOST__", app.split("-")[0]),
+            )
         if app == "minimax":
+            put(path / "engine.py", (ROOT / "engine.py").read_text("utf8"))
             put(path / "icon.png", badge())
             put(
                 path / ".minimax-plugin/plugin.json",
@@ -69,7 +79,7 @@ def build(exclude=()):
                     exampleQueries=["给当前对话起个简洁标题"],
                     apps=[],
                     mcpServers=[],
-                    skills=["skills/session-title/SKILL.md"],
+                    skills=["skills/session-title/SKILL.md", "skills/session-settings/SKILL.md"],
                 ),
             )
             put(

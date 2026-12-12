@@ -1,6 +1,6 @@
 {
   "name": "agent-session-namer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "自动设置 Codex 标题",
   "extensions": {
     "com.openai": {
