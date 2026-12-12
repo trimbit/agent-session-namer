@@ -2,3 +2,11 @@
 __pycache__/
 *.pyc
 node_modules/
+*.log
+*.sqlite*
+settings.json
+.env*
+*.bak
+*.zip
+build/
+dist/
