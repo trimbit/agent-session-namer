@@ -1,7 +1,7 @@
 {
   "name": "agent-session-namer",
-  "version": "2.3.0",
-  "description": "自动设置 Codex 标题",
+  "version": "3.0.0",
+  "description": "自动设置 Codex 会话标题（支持当前模型与后台静默改侧栏）",
   "extensions": {
     "com.openai": {
       "hooks": "./hooks/hooks.json"

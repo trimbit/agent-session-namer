@@ -1,80 +1,72 @@
-# Agent Session Namer · 会话命名插件
+# Agent Session Namer · 会话命名插件（v3.0 · Node.js）
 
-默认跟随各客户端当前对话中选中的模型。共享标题模板、项目别名与可选的独立设置。示例 **星河游记-地图缩放交互优化**。
+面向 **Codex** 与 **Antigravity** 的零依赖会话自动命名插件，原生适配 **macOS** 与 **Windows**。默认跟随当前对话模型（`host`），支持一键读取本机可用模型并切换为后台轻量模型静默改侧栏标题。
 
-**拟题和写入侧栏是两步。** 默认模式由 Hook 把命名规则附加到当前轮次。客户端若提供当前会话改名工具，模型可使用它，否则仅在普通回复中给出建议标题。Hook 返回成功只表明已发出请求。客户端可能忽略附加内容，或需要手动启用插件。不改客户端数据库，不安装桌面程序，不注册启动项。
+- **零第三方依赖**：纯 Node.js（ESM `.mjs`，要求 Node 20+），无 `node_modules`、无常驻守护进程、不改客户端数据库。
+- **双端真改侧栏**：
+  - **Antigravity**：通过本机 `ConversationService`（`GetConversation` / `UpdateConversation`）读写当前会话 `annotations.title`，自动跳过子代理会话并保护手动标题。
+  - **Codex**：通过 `codex app-server` JSON-RPC（`thread/read` / `thread/name/set`）读写当前会话标题，支持自定义 `model_providers`（含 `http_headers` 隔离传递）。
+- **默认零额外调用**：`host` 模式在首轮明确任务时由 Hook 注入命名规则及插件自带的安全 `rename` 命令，由当前对话模型顺手完成改名（沙箱受限时自动回退为建议标题）。
 
-## 打开设置面板 · 2.3
+## 命名引擎
 
-1. 在某个客户端的「命名模型」栏点击 **读取可选模型**。也可在「全局默认」点击 **读取全部模型**，一次列出五端选项。
-2. 从下拉框选择具体模型或「跟随当前会话模型」。选择会为该客户端建立独立设置。点击 **保存设置** 后生效，聊天本身的模型不变。
-3. 页面不在打开、切换客户端、保存或命名时请求模型列表。只有点击按钮才向客户端读取。候选列表保留在当前页面内存中。下次打开只显示已保存的选项，需要时可重新读取。
-
-| 客户端 | 读取来源 | 指定模型的命名方式 |
-| --- | --- | --- |
-| Codex | app-server 的 model/list | 已登录的 Codex CLI |
-| Antigravity | agy models | agy --print |
-| MiniMax | mcode provider list 与桌面配置的模型标识 | mcode exec |
-| WorkBuddy | 随应用安装的 CLI 声明支持的选项，含自定义模型 | CLI --print |
-| ZCode | 本地模型目录及所选套餐配置 | app-server 的 workspace/generateText |
-
-读取列表不提交聊天内容、不试用模型，客户端可能自行联网更新目录。选项的实际可用性取决于账号、客户端登录状态、额度和安装版本。指定模型会额外提交任务片段给相应客户端，可能计费，也可能受到客户端 Hook 超时限制。内置 CLI 可能自行记录请求。部分客户端需要 Node.js 或已安装其对应 CLI。没有可用接口时可以继续跟随当前会话。插件不会替用户切换聊天模型或自动转向其他厂商。
-
-在已启用插件的对话里输入 **用 session-settings 打开会话命名设置**。也可以在宿主的技能列表选择 `session-settings`，具体快捷方式按客户端而定。面板通过插件技能启动，在支持的内嵌浏览器或本机默认浏览器打开。它不修改宿主自带的插件详情页。
-
-从源码目录也可以手动打开，用 `python -I plugins/codex/skills/session-settings/panel.py`。其他宿主将路径里的 codex 换成相应目录。需要 Python 3.11 及以上，不需要额外依赖。安装更新后若未出现新技能，请重新加载插件或新建会话。Codex 可能要求重新审核更新的 Hook。
-
-- 在全局默认中统一设置，或者点选某个平台并开启独立设置。仅为这一项选择不同的模型、语言、摘要长度、格式、提示词和命名频率。别名、API 地址与密钥变量全局共用。
-- 跟随当前 Agent 时，面板展示固定的模板示例。保存设置后可复制试写指令，在对应客户端通过 session-title 实际试写。选择独立模型时，自动预览使用离线规则，手动模型试写会显示确认框。保存会备份上一份配置，发现配置已被其他窗口修改时拒绝覆盖。
-- 默认在首次任务明确时请求一次。动态模式每轮重新请求。独立引擎可能额外计费。跟随会话时，是否能保护手动标题取决于宿主是否向模型提供标题信息。升级时保留已有设置。如果之前选了离线规则，请把全局默认和需要修改的独立配置切换到「跟随当前 Agent」。
-- 设置页使用随机本机端口和一次会话凭证，只绑定 127.0.0.1。不要转发链接。关页或结束设置后退出，异常断开时最长约 150 秒空闲后退出，单次最长一小时。页面不含远程脚本、外部字体或埋点。
+| 引擎 | 说明 | 是否额外计费 | 侧栏改名方式 |
+| --- | --- | --- | --- |
+| `host`（默认） | 跟随当前对话模型，首轮注入规则 | 否 | 对话模型执行内置 `hook.mjs rename`（沙箱受限时附建议标题） |
+| `client` | 指定本端轻量模型（`codex exec --ephemeral` / `agy --print`） | 是 | 后台异步 worker 静默更新侧栏，不污染主对话上下文 |
+| `api` | 自定义 OpenAI 兼容 `/chat/completions`（HTTPS 或本机 HTTP） | 视接口 | 后台异步 worker 静默更新侧栏 |
+| `local` | 纯离线规则按别名与首句截取，不联网 | 否 | 后台异步 worker 静默更新侧栏 |
 
 ## 安装
 
-仓库地址为 [wujiawei981174888-blip/agent-session-namer](https://github.com/wujiawei981174888-blip/agent-session-namer)。Hook 需要 PATH 中可用的 Python 3.11+，只用标准库。Skill 独立使用时不需要 Python。插件名为 `agent-session-namer`，市场名为 `session-namer`。
+需要 `PATH` 中可用的 **Node.js 20+**。插件名为 `agent-session-namer`，Codex 市场名为 `session-namer`。
 
-### Codex
+### Codex（macOS / Windows）
 
-```powershell
+```bash
 codex plugin marketplace add wujiawei981174888-blip/agent-session-namer
 codex plugin add agent-session-namer@session-namer
 ```
 
-也可解压源码，在仓库根目录执行 `codex plugin marketplace add .`，再执行第二行。到 Codex 的 Hooks 设置审核并信任插件，在新会话测试。已有旧版 user Hook 时先在设置中暂停旧入口，避免重复改名和重复计费。安装器不会自动改动旧版注册项。
+本地源码安装可在仓库根目录执行 `codex plugin marketplace add .` 后再执行第二行。安装后到 Codex 的 Hooks 设置审核并启用插件。移除命令：`codex plugin remove agent-session-namer@session-namer`。
 
-若需要由插件直接更新 Codex 侧栏，请在 Codex 的独立设置中选择 Codex CLI，并选用账号支持的模型。独立引擎由短时后台任务执行。首次收到明确任务后，异步等待约 8 秒，通过 Codex app-server 读取当前会话，再使用 thread/name/set 更新标题。生成期间发现标题已被改动会跳过，默认成功后不再对同一会话重复命名。无法辨别首次观察之前发生的手工改名。首次触发时以前约 90 秒为新会话起点。脚本不会批量改历史记录。
+### Antigravity（macOS / Windows）
 
-移除命令为 `codex plugin remove agent-session-namer@session-namer`。如果原先暂停了另一个命名入口，需要时可恢复它。
+将 [plugins/antigravity](plugins/antigravity) 目录放入 Antigravity 插件发现路径（如 `~/.gemini/config/plugins/agent-session-namer/`）或在插件设置中导入该目录并启用。
 
-### 其他宿主
+> 若从桌面图标启动客户端时系统 `PATH` 未包含 Homebrew `node`，请在系统环境或客户端设置中确保 `node` 可被发现。
 
-| 宿主 | 入口 | 实际行为 |
-| --- | --- | --- |
-| WorkBuddy | [.codebuddy-plugin 市场](.codebuddy-plugin/marketplace.json)，或 [单独目录](plugins/workbuddy) | UserPromptSubmit 附加标题规则 |
-| ZCode | [.zcode-plugin 市场](.zcode-plugin/marketplace.json)，或 [单独目录](plugins/zcode) | UserPromptSubmit 使用 additionalContext |
-| MiniMax Code Desktop | [桌面 V1 清单](plugins/agent-session-namer/.minimax-plugin/plugin.json) 和 [Skill](plugins/agent-session-namer/skills/session-title/SKILL.md) | 桌面插件通过 UserPromptSubmit 附加命名要求，也可按需调用 Skill |
-| MiniMax Code CLI | [.claude-plugin 市场](.claude-plugin/marketplace.json)，或 [单独目录](plugins/minimax-cli) | 有插件市场的版本可使用 UserPromptSubmit。本机 CLI 构建未提供市场安装 |
-| Antigravity | [独立插件目录](plugins/antigravity) | PreInvocation 注入命名要求 |
+## 打开设置面板
 
-在支持自定义市场的客户端添加相应市场，启用插件并按客户端要求审核 Hook。不能添加市场时，可以在宿主支持的情况下导入对应目录或单独导入其中的 `skills/session-title`。不要把其他平台的 Hook 导入当前宿主。**Skill 可以直接要求“用 session-title 给当前会话取名”**。宿主没有提供改名工具时仅输出一行建议供复制。不要把生成建议等同于改名成功。
+在已启用插件的对话中输入 **用 session-settings 打开会话命名设置**，或从源码目录直接启动：
 
-跟随会话时，插件只保存请求状态和可用的轮次标识，不记录消息和生成结果。独立引擎在非 Codex 客户端才会保存候选标题到 .agent-session-namer-plugin/sessions/<客户端>/latest.json。该条目可能来自其他会话。标题本身可能包含敏感信息。
+```bash
+node panel.mjs
+```
+
+- 仅绑定 `127.0.0.1` 随机端口，使用一次性 URL fragment 令牌并严格校验 `Host`、`Origin`、`X-ASN` 与 CSP；关闭页面后自动退出。
+- 仅在点击 **读取可选模型 / 读取两端模型** 时分别调用 `codex app-server (model/list)` 与 `agy models`，绝不在打开或保存时静默拉取。
+- 每次保存自动备份上一版到 `settings.previous.json`，支持乐观锁冲突拦截与面板内一键 **回滚上一版**，并在各端页签展示最近 Hook 异常诊断。
 
 ## 配置
 
-默认使用当前会话模型。不另行调用模型接口，命名要求会占用当前对话的上下文。要给 Codex 选用 GPT-6.2 Sol，可以从 [示例配置](settings.example.json) 开始，保存到用户目录的 `.agent-session-namer-plugin/settings.json`。配置目录可用环境变量 `ASN_HOME` 覆盖。Hook 每次触发读取配置，无需改 AGENTS.md。也可通过插件的 session-title 技能表达设置偏好。
+配置文件位于 `~/.agent-session-namer-plugin/settings.json`（可用环境变量 `ASN_HOME` 覆盖），示例见 [settings.example.json](settings.example.json)。从 2.x 升级时会自动将旧引擎名 `codex` / `native` 映射为 `client`，保留已有别名与偏好。
 
-- engine 默认 host。platforms 可针对单个客户端选择 host、local（离线截取）、native（客户端指定模型）、api 或 codex（仅 Codex）。其他客户端即使继承旧的 codex 设置也会改用本端模型。host 模式跟随宿主选中的模型，忽略独立模型名称。codex 走本机登录的 Codex CLI 临时只读调用，可设 model 和 effort，关闭嵌套 Hook。
-- `template` 必须包含一个 {task}，可选 {project} 与 {app}。aliases 为别名与项目名的映射。limit 控制摘要长度。style、extra 用于模型提示词，离线模式只支持极简长度控制。disabled 列表停用指定宿主的 Python Hook。
-- api 要求 OpenAI 兼容的 Chat Completions，endpoint 指向 API 根地址，支持 HTTPS 或本机 HTTP，key_env 仅填写凭据环境变量名。不要把密钥写到仓库或配置中。
-- 独立联网引擎会发送当前任务文本片段、目录线索与命名指令，可能产生费用。敏感项目建议使用离线规则或禁用。内置敏感串过滤不能替代脱敏。非异步宿主上联网模式可能延迟发起对话。 跟随当前会话时，宿主按自己的方式处理当前消息和附加的标题偏好，请勿在规则和别名中填写秘密。
-- 首次只说“你好”时通常跳过。无法加载配置、超时等异常会在配置目录的 error-客户端.json 中留下错误类型，不阻止原任务。
+- `template`：必须包含且仅包含一个 `{task}`，可选 `{project}`、`{app}`。
+- `frequency`：`once`（默认，首次明确任务命名一次）或 `dynamic`（每轮更新，检测到手动修改侧栏标题后自动停手）。
+- `protect`：默认 `true`，改名前比对插件上次写入的标题，防止覆盖用户手工改名。
+- `aliases`：仓库名/关键词到正式项目名的映射，全局共用；支持带连字符的项目名（如 `agent-session-namer`）。
 
-## 开发
+## 开发与测试
 
-生成脚本把共享的 engine.py、handler.py 和技能打进独立目录，避免宿主只复制一个插件目录时找不到依赖。修改共享文件后运行 `python build.py`。各端安装与验证边界见 [测试说明](TESTING.md)。
+修改根目录核心文件（`core.mjs`、`clients.mjs`、`hook.mjs`、`panel.mjs`、`panel.html`、`*-skill.md`）后运行：
 
-参考 [Codex 插件](https://developers.openai.com/plugins/build/plugins)、[WorkBuddy 插件](https://www.workbuddy.cn/docs/cli/plugins)、[ZCode 插件](https://zcode.z.ai/cn/docs/plugin)、[MiniMax 插件规范](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/plugins/package-format-v1.md)、[Antigravity 插件](https://antigravity.google/docs/build-plugins/)。
+```bash
+npm run build   # 同步生成 plugins/codex 与 plugins/antigravity
+npm test        # 使用 Node 原生 node:test 跑全部单测与打包一致性检查
+```
+
+详细验证记录见 [TESTING.md](TESTING.md)。
 
 ## 许可证
 

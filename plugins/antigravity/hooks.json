@@ -3,7 +3,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python -I ./handler.py antigravity",
+        "command": "node ./hook.mjs antigravity",
         "timeout": 70
       }
     ]

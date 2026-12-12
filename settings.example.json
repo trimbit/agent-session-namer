@@ -1,15 +1,13 @@
 {
   "engine": "host",
-  "platforms": {
-    "codex": "codex"
-  },
-  "model": "gpt-6.2-sol",
+  "platforms": {},
+  "model": "",
   "effort": "low",
-  "style": "简洁，保留城市名和正式版本",
-  "limit": 16,
+  "style": "简洁",
+  "limit": 18,
   "template": "{project}-{task}",
   "aliases": {
-    "startrip": "星河游记"
+    "agent-session-namer": "会话命名助手"
   },
   "extra": "避免使用执行、交付、任务等套话。",
   "disabled": [],

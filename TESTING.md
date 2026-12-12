@@ -1,30 +1,18 @@
-# 插件版测试记录
+# 测试与验证记录（v3.0 · Node.js）
 
-在 Windows 和 Python 3.12 环境运行 `python -m unittest discover -s tests -v`。全部使用虚构任务和临时配置。测试范围包括本地规则、模板防护、模拟 CLI、本机回环 API、父子会话过滤、重复触发、并发改名保护以及已打包 Hook 的标准输入输出。
+## 自动化测试
 
-| 客户端 | 实测范围 | 仍未验证 |
-| --- | --- | --- |
-| Codex | 在独立 CODEX_HOME 添加本地市场，安装、移除、重装，hooks/list 识别 UserPromptSubmit。直接调用安装缓存中的入口两次，通过真实 app-server 在隔离会话回读“星海-优化地图缩放交互” | 隔离环境中新定义待信任，没有声称桌面新会话已自动触发 |
-| WorkBuddy | 模拟事件执行插件脚本，核对 systemMessage 和本地候选 | 客户端安装、展示和侧栏改名 |
-| ZCode | 模拟事件执行插件脚本，核对 hookSpecificOutput 与本地候选 | 客户端安装、展示和侧栏改名 |
-| MiniMax | 桌面清单与市场文件通过官方 V1 JSON Schema。CLI 用模拟输入测试。当前 CLI 构建提示不提供插件市场 | 桌面导入、CLI 市场安装和侧栏改名 |
-| Antigravity | 单独验证。此轮四端回归不运行该客户端 | 不在本轮验收范围 |
+使用 Node.js 20+ 原生 `node:test` 运行 `npm test`（无需安装任何依赖）：
 
-不同客户端对第三方市场、Hook 权限和输出格式的支持可能不同。单元测试、清单校验和真实 UI 验收分别记录，不互相替代。
+- `tests/core.test.mjs`：2.x→3.0 配置迁移、非法参数拦截、原子读写、寒暄/敏感词过滤、带连字符仓库名与通用子目录提取、`|` 分隔与 `-` 兼容解析、离线规则与本机回环 OpenAI API、Codex `config.toml` 自定义 provider（含 `http_headers`）解析。
+- `tests/hook_panel.test.mjs`：Codex / Antigravity `host` 模式注入（含内置 `rename` 命令且不泄露原始 prompt）、Antigravity `PreInvocation` 0-based `invocationNum` 门控与多轮去重、Antigravity `ConversationService` 改名/手改保护/子会话跳过、Codex RPC 改名/并发与手改保护、Panel 安全头校验/乐观锁/回滚上一版/模型读取错误透传、以及 `plugins/codex` 与 `plugins/antigravity` 打包同步与真实子进程执行。
 
-## 2.1 设置面板
+## 本机实测边界（macOS）
 
-新增配置继承、动态模式防重复与手改保护、面板来源与访问校验、模型试写确认、冲突拒绝和上一版备份测试。隔离配置下用 Chromium 跑过 1260×850 和 390×844 布局、独立设置、保存重载、无效模板、重置与撤销、取消联网试写、关闭后临时进程退出。没有向在线接口发送用户会话。页面回归与宿主内完整 UI 验收分开记录。
-
-## 2.2 跟随当前 Agent
-
-- 14 个隔离测试通过。使用合成事件调用五个客户端的六个插件入口，检查当前轮次附加内容、独立提示词隔离、跳过重复事件和关闭开关。MiniMax 桌面插件清单通过本机 schema 校验。
-- 用临时目录和模拟 Codex RPC 检查独立模式能先返回，再由后台任务完成标题写入。没有发送真实消息。
-- 在临时配置下用无头浏览器检查独立设置、保存后重载、切换到跟随当前模型、模板示例与试写指令、取消独立模型试写、390 像素宽页面和关闭退出。
-- 以上测试没有在五个真实客户端提交任务。客户端是否接受附加内容、是否调用改名工具、侧栏最终显示仍需分别确认。
-
-## 2.3 手动读取模型
-
-- 19 个隔离测试通过，覆盖模型标识提取、按客户端路由、未选模型时的行为、重复事件、设置验证及插件入口。
-- 在本机通过隔离面板点击按钮，五个客户端均返回列表。检查了打开页面、切换或保存不发起读取，单端按钮只读取一端，全局按钮并发读取五端。验证分别选择、保存、重开、恢复跟随、取消试写和 390 像素宽度展示。
-- 实测读取不代表模型有调用权限。指定模型传参使用模拟返回验证，未实际发起付费生成。ZCode 仅测试了 app-server 的能力查询，未提交生成请求。
+| 能力 | 实测方式 | 结果 | 仍待实测 |
+| --- | --- | --- | --- |
+| `npm run build` & `npm test` | macOS Node.js 20+ | 全部通过 | Windows 实机回归 |
+| Codex `model/list` | 调用 `clients.mjs` 的 `listModels("codex")` 连本机 `codex app-server` | 返回本机可用模型列表 | Codex 桌面端新会话自动触发 UI 验收 |
+| Antigravity `agy models` | 调用 `clients.mjs` 的 `listModels("antigravity")` 连本机 `agy` | 返回本机可用模型列表 | Antigravity 桌面端插件安装后全流程 UI 验收 |
+| Antigravity `ConversationService` | 只读调用 `GetConversation` 验证响应结构与字段 | HTTP 200，顶层含 `annotations.title`、`metadata`、`state` | 未改动当前会话标题（只读验证） |
+| Panel HTTP 服务 | 启动 `panel.mjs` 并请求 `/load`、`/models`、`/save`、`/restore` | 全部按预期响应并正常退出 | 浏览器视觉走查（Windows/macOS） |
