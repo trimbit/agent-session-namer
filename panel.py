@@ -163,6 +163,8 @@ class Request(BaseHTTPRequestHandler):
                     return self.send(200, snapshot())
             app = body["app"]
             active = E.effective(c, app)
+            if active["engine"] == "host":
+                return self.send(400, {"error": "请在对应客户端使用 session-title 试写。"})
             if active["engine"] != "local" and not body.get("approved"):
                 return self.send(400, {"error": "请确认试写使用的模型服务。"})
             if not s.preview.acquire(False):

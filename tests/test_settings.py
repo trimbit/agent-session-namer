@@ -20,7 +20,7 @@ class SettingsTest(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.multiple(E, DATA=folder, SETTINGS=folder / "settings.json"))
-        self.c = E.config()
+        self.c = dict(E.config(), engine="local")
         self.c.update(
             platforms={"codex": "codex"},
             overrides={
@@ -54,7 +54,7 @@ class SettingsTest(unittest.TestCase):
             yield rpc
 
         ev = dict(session_id=str(uuid.uuid4()), prompt="《地图》调整样式", turn_id="a")
-        E.save(dict(E.DEFAULT, frequency="dynamic"))
+        E.save(dict(E.DEFAULT, engine="local", frequency="dynamic"))
         with patch.object(codex_rpc, "server", server):
             H.hook("codex", ev, 0)
             H.hook("codex", ev, 0)

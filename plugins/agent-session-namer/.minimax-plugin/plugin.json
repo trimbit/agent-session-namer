@@ -1,8 +1,11 @@
 {
   "name": "agent-session-namer",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "按自定义规则生成会话标题建议",
   "schemaVersion": 1,
+  "hooks": [
+    "hooks/hooks.json"
+  ],
   "displayName": "会话命名助手",
   "icon": "icon.png",
   "author": "agent-session-namer",

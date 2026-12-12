@@ -19,7 +19,7 @@ DATA = Path(os.environ.get("ASN_HOME", HOME / ".agent-session-namer-plugin")).re
 SETTINGS = DATA / "settings.json"
 PLATFORMS = ("codex", "antigravity", "minimax", "workbuddy", "zcode")
 DEFAULT = dict(
-    engine="local",
+    engine="host",
     model="gpt-6.2-sol",
     effort="low",
     style="简洁",
@@ -62,13 +62,20 @@ SCOPED = (
 )
 
 
+def route(c, app):
+    requested = c["platforms"].get(app, c["engine"])
+    if requested == "codex" and app != "codex":
+        return "host"
+    return requested
+
+
 def effective(c, app):
     if app not in PLATFORMS:
         raise ValueError("未知客户端")
     return dict(
         c,
         **c.get("overrides", {}).get(app, {}),
-        engine=c["platforms"].get(app, c["engine"]),
+        engine=route(c, app),
         overrides={},
     )
 
@@ -96,7 +103,11 @@ def validate(c):
     if type(c["limit"]) is not int or type(c["max_chars"]) is not int:
         raise ValueError("字数须为整数")
 
-    if c["engine"] not in ("local", "codex", "api") or c["effort"] not in ("low", "medium", "high"):
+    if c["engine"] not in ("host", "local", "codex", "api") or c["effort"] not in (
+        "low",
+        "medium",
+        "high",
+    ):
         raise ValueError("模型配置不正确")
     if not re.fullmatch(r"[\w][\w./:-]{0,119}", c["model"]):
         raise ValueError("模型名不合法")
@@ -116,7 +127,8 @@ def validate(c):
     ):
         raise ValueError("别名应为非空文本到项目名的 JSON 对象")
     if any(p not in PLATFORMS for p in c["disabled"]) or any(
-        p not in PLATFORMS or e not in ("local", "codex", "api") for p, e in c["platforms"].items()
+        p not in PLATFORMS or e not in ("host", "local", "codex", "api")
+        for p, e in c["platforms"].items()
     ):
         raise ValueError("客户端配置无效")
     u = urlsplit(c["endpoint"])
@@ -243,16 +255,25 @@ def project_hint(c, text, folder):
     return ""
 
 
+def sensitive(text):
+    return bool(
+        re.search(
+            r"(?i)-----BEGIN [^-]*PRIVATE KEY|(?:password|api.?key|token|secret|密码|口令)\s*[:=：]|\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[\w.-]{12,}",
+            text,
+        )
+    )
+
+
+def is_greeting(text):
+    text = clean(text)
+    return not text or bool(re.fullmatch(r"(?i)(hi|hello|你好|在吗|继续|好的|谢谢)[!！。？? ]*", text))
+
+
 def generate(c, app, text, folder=""):
     validate(c)
     c = effective(c, app)
     text = clean(text)[: c["max_chars"]]
-    if re.search(
-        r"(?i)-----BEGIN [^-]*PRIVATE KEY|(?:password|api.?key|token|secret|密码|口令)\s*[:=：]|\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}|bearer\s+[\w.-]{12,}",
-        text,
-    ):
-        return ""
-    if not text or re.fullmatch(r"(?i)(hi|hello|你好|在吗|继续|好的|谢谢)[!！。？? ]*", text):
+    if sensitive(text) or is_greeting(text):
         return ""
     if re.search(
         r"(?i)^(codex|work|new-chat|workspace|desktop|临时会话|项目文件夹)$|\d{4}-\d\d-\d\d|[a-f0-9]{8}-|(?:-[\w]+){3,}",
@@ -261,6 +282,8 @@ def generate(c, app, text, folder=""):
         folder = ""
     hint = project_hint(c, text, folder)
     mode = c["platforms"].get(app, c["engine"])
+    if mode == "host" or (mode == "codex" and app != "codex"):
+        raise ValueError("请在该客户端会话中用 session-title 试写。")
     n = c["limit"]
     if mode == "local":
         project = hint or folder or "通用"

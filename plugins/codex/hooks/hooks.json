@@ -6,8 +6,7 @@
           {
             "type": "command",
             "command": "python -I \"${PLUGIN_ROOT}/handler.py\" codex",
-            "timeout": 100,
-            "async": true
+            "timeout": 100
           }
         ]
       }

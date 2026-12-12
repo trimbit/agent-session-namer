@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "agent-session-namer",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "description": "按自定义规则生成会话标题建议",
       "source": "./plugins/workbuddy"
     }

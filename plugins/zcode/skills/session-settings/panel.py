@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib, hmac, json, os, secrets, subprocess, sys, threading, time, webbrowser
-from pathlib import Path
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE if (HERE / "engine.py").is_file() else HERE.parents[1]))
@@ -154,6 +163,8 @@ class Request(BaseHTTPRequestHandler):
                     return self.send(200, snapshot())
             app = body["app"]
             active = E.effective(c, app)
+            if active["engine"] == "host":
+                return self.send(400, {"error": "请在对应客户端使用 session-title 试写。"})
             if active["engine"] != "local" and not body.get("approved"):
                 return self.send(400, {"error": "请确认试写使用的模型服务。"})
             if not s.preview.acquire(False):

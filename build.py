@@ -51,10 +51,13 @@ def build(exclude=()):
         path = Path("plugins") / (NAME if app == "minimax" else app)
         m = dict(
             name=NAME,
-            version="2.1.0",
+            version="2.2.0",
             description="自动设置 Codex 标题" if app == "codex" else "按自定义规则生成会话标题建议",
         )
-        put(path / "skills/session-title/SKILL.md", (ROOT / "title-skill.md").read_text("utf8"))
+        put(
+            path / "skills/session-title/SKILL.md",
+            (ROOT / "title-skill.md").read_text("utf8").replace("__HOST__", app.split("-")[0]),
+        )
         for source, target in [
             ("settings-skill.md", "SKILL.md"),
             ("panel.py", "panel.py"),
@@ -66,12 +69,32 @@ def build(exclude=()):
             )
         if app == "minimax":
             put(path / "engine.py", (ROOT / "engine.py").read_text("utf8"))
+            put(path / "handler.py", (ROOT / "handler.py").read_text("utf8"))
+            put(
+                path / "hooks/hooks.json",
+                {
+                    "hooks": {
+                        "UserPromptSubmit": [
+                            {
+                                "hooks": [
+                                    {
+                                        "type": "command",
+                                        "command": 'python -I "$' + '{PLUGIN_ROOT}/handler.py" minimax',
+                                        "timeout": 10,
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+            )
             put(path / "icon.png", badge())
             put(
                 path / ".minimax-plugin/plugin.json",
                 dict(
                     m,
                     schemaVersion=1,
+                    hooks=["hooks/hooks.json"],
                     displayName=TITLE,
                     icon="icon.png",
                     author=NAME,
@@ -119,8 +142,6 @@ def build(exclude=()):
         }[host]
         entry = "$" + "{" + var + "}/handler.py"
         h = {"type": "command", "command": 'python -I "' + entry + '" ' + host, "timeout": 100}
-        if app == "codex":
-            h["async"] = True
         if app == "zcode":
             h = {"type": "process", "command": "python", "args": ["-I", entry, host], "timeoutMs": 70000}
         hooks = {"UserPromptSubmit": [{"hooks": [h]}]}

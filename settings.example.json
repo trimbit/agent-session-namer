@@ -1,10 +1,7 @@
 {
-  "engine": "local",
+  "engine": "host",
   "platforms": {
-    "codex": "codex",
-    "workbuddy": "local",
-    "minimax": "local",
-    "zcode": "local"
+    "codex": "codex"
   },
   "model": "gpt-6.2-sol",
   "effort": "low",

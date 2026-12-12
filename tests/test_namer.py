@@ -25,7 +25,7 @@ class Test(unittest.TestCase):
         )
         p.start()
         self.addCleanup(p.stop)
-        self.c = E.config()
+        self.c = dict(E.config(), engine="local")
         self.c.update(aliases={"tour": "旅行手记"}, limit=12)
         E.save(self.c)
 

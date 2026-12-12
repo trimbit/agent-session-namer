@@ -13,7 +13,7 @@ details summary{cursor:pointer;font-weight:600;list-style-position:inside}#alias
 @media(max-width:1030px){.layout{grid-template-columns:minmax(360px,1fr) 300px;gap:15px;padding-top:12px}nav{position:static;grid-column:1/-1;display:flex;align-items:center;gap:3px;overflow:auto}nav button{width:auto;gap:7px;margin:0}nav .eyebrow,nav .panelhint{display:none}}
 @media(max-width:740px){.layout{grid-template-columns:100%;padding-bottom:100px}.bar,.layout{width:93%}nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}nav button{justify-content:center;padding:7px 0;font-size:12px;gap:4px}nav .dot{margin:0}nav .mono{display:none}header .bar{height:59px}.brand{font-size:16px}.version{display:none}.card{padding:16px;margin-bottom:12px}.heading{margin-bottom:12px}h1{font-size:22px}.split{gap:10px}#previewBox{position:static;grid-row:3}.actions{position:fixed;bottom:0;left:0;width:100%;padding:9px 3%;box-shadow:0 -3px 12px #22382b08}.actions .row{gap:6px}.actions button{padding:9px 10px}.actions .statusline{margin:0;min-height:0}.mini{display:inline}.toggle{font-size:12px}#sync{max-width:112px}#sync:before{flex:none}.actions #reset{font-size:12px}input:not([type=checkbox]),select,textarea{font-size:16px}#template{font-size:15px}.panelhint{margin-bottom:12px}}
 </style></head><body>
-<header><div class="bar"><svg width="35" height="35" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#b3f3d4"/><path d="M9 13H31M9 20H25M9 27H19" stroke="#124c42" stroke-width="3" stroke-linecap="round"/></svg><span class="brand">会话命名助手</span><span class="version">2.1</span><span id="sync" class="sync right">本机设置</span></div></header>
+<header><div class="bar"><svg width="35" height="35" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#b3f3d4"/><path d="M9 13H31M9 20H25M9 27H19" stroke="#124c42" stroke-width="3" stroke-linecap="round"/></svg><span class="brand">会话命名助手</span><span class="version">2.2</span><span id="sync" class="sync right">本机设置</span></div></header>
 <div id="init">正在读取本机配置…</div>
 <div class="layout" id="ui" hidden>
 <nav id="nav" aria-label="选择配置范围"></nav>
@@ -23,7 +23,7 @@ details summary{cursor:pointer;font-weight:600;list-style-position:inside}#alias
 <section class="card stack" id="inheritBox"><div class="row between"><h2>独立设置</h2><label class="toggle"><span id="inheritHint">继承全局</span><input type="checkbox" id="custom"></label></div><div class="help" id="scopeHelp"></div></section>
 <div id="fields">
 <section class="card stack"><div class="row between"><h2>生成方式</h2><span class="badge" id="modeBadge"></span></div>
-<label>命名引擎<select id="engine"><option value="local">离线规则</option><option value="codex">Codex CLI</option><option value="api">兼容 API</option></select></label>
+<label>命名引擎<select id="engine"><option value="host">跟随当前 Agent</option><option value="local">离线规则</option><option value="codex">Codex CLI</option><option value="api">兼容 API</option></select></label>
 <div class="split" id="modelFields"><label>模型标识<input id="model" list="models" autocomplete="off" maxlength="120"></label><label id="effortWrap">推理强度<select id="effort"><option value="low">Low · 低</option><option value="medium">Medium · 中</option><option value="high">High · 高</option></select></label></div>
 <datalist id="models"><option value="gpt-6.2-sol"><option value="gpt-6-luna"><option value="gpt-5.6-luna"></datalist>
 <div id="apiBox" class="stack"><div class="soft">API 地址与密钥变量是全局设置，由所有选择 API 的客户端共用。</div><label>API 根地址<input id="endpoint" placeholder="https://example.com/v1" autocomplete="off"></label><label>密钥环境变量名<input id="key_env" placeholder="ASN_API_KEY" autocomplete="off"></label><small>这里只填变量名。密钥请保存在本机环境变量中。</small></div>
@@ -39,8 +39,8 @@ details summary{cursor:pointer;font-weight:600;list-style-position:inside}#alias
 </section>
 <section class="card stack"><h2>触发与保护</h2>
 <label>命名时机<select id="frequency"><option value="once">首次任务明确时命名一次</option><option value="dynamic">每轮按最新消息重新生成</option></select></label>
-<div id="dynamicHint" class="soft" hidden>每次提交都可能调用模型。开启保护后，检测到手动改名的会话将停止自动更新。</div>
-<div class="row between inline" id="protectBox"><div><strong>保护手动标题</strong><small>仅 Codex 可写回。以最近一次自动命名结果为准。</small></div><label class="toggle"><input id="protect" type="checkbox" aria-label="保护手动标题"></label></div>
+<div id="dynamicHint" class="soft" hidden>每次提交都会请求拟题。独立引擎可能额外消耗模型额度。</div>
+<div class="row between inline" id="protectBox"><div><strong>保护手动标题</strong><small>独立引擎在 Codex 对比上次写入结果。跟随会话时由客户端判断。</small></div><label class="toggle"><input id="protect" type="checkbox" aria-label="保护手动标题"></label></div>
 </section></div>
 <section class="card stack"><div class="row between"><h2>项目别名词典</h2><button id="add" class="text">＋ 新增别名</button></div><small>全局共用。左侧填英文名或目录关键词，右侧填正式项目名。</small>
 <div id="aliases"></div></section>
@@ -73,7 +73,10 @@ function ask(title,body,yes){
  return new Promise(resolve=>{const d=$('dialog');d.returnValue='';d.onclose=()=>resolve(d.returnValue==='yes');$('no').onclick=()=>d.close();$('yes').onclick=()=>d.close('yes');d.showModal()})
 }
 function special(a){return a!=='global'&&(Object.hasOwn(draft.platforms,a)||Object.keys(draft.overrides[a]||{}).length>0)}
-function current(){return {...draft,...draft.overrides[selected],engine:draft.platforms[selected]||draft.engine}}
+function current(){
+ const engine=draft.platforms[selected]||draft.engine;
+ return {...draft,...draft.overrides[selected],engine:engine==='codex'&&!['codex','global'].includes(selected)?'host':engine}
+}
 function nav(){
  $('nav').replaceChildren();
  const caption=document.createElement('div');caption.className='eyebrow';caption.textContent='配置范围';$('nav').append(caption);
@@ -110,25 +113,28 @@ function sync(){
  $('save').disabled=saving||!dirty;$('cancel').disabled=saving||!dirty
 }
 function configMode(){
- const c=current(),mode=c.engine,online=mode!=='local';
- $('modeBadge').textContent=['离线规则','Codex CLI','兼容 API'][['local','codex','api'].indexOf(mode)];
+ const c=current(),mode=c.engine,online=['codex','api'].includes(mode);
+ $('engine').querySelector('[value="codex"]').hidden=selected!=='codex'&&!(selected==='global'&&draft.engine==='codex');
+ $('max_chars').closest('label').hidden=!online;
+ $('preview').disabled=false;
+ $('modeBadge').textContent={host:'跟随当前 Agent',local:'离线规则',codex:'Codex CLI',api:'兼容 API'}[mode];
  $('previewBadge').textContent=$('modeBadge').textContent;
  $('modelFields').hidden=!online;$('effortWrap').hidden=mode!=='codex';$('apiBox').hidden=mode!=='api';
- $('languageBox').hidden=!online;$('extraBox').hidden=!online;
- $('privacy').textContent=mode==='local'?'离线按别名和首句截取，不联网。风格仅“极简”会额外缩短摘要。':mode==='codex'?'使用本机 Codex 登录与提供商。触发时会发送任务片段，可能消耗模型额度。':'调用 Chat Completions 接口，发送任务片段。仅支持 HTTPS 或本机 HTTP。';
+ $('languageBox').hidden=mode==='local';$('extraBox').hidden=mode==='local';
+ $('privacy').textContent=mode==='host'?'由当前会话模型拟题。切换模型请在对应客户端内操作。插件不会额外发起模型请求。':mode==='local'?'离线按别名和首句截取，不联网。风格仅“极简”会额外缩短摘要。':mode==='codex'?'使用本机 Codex 登录与提供商。触发时会发送任务片段，可能消耗模型额度。':'调用 Chat Completions 接口，发送任务片段。仅支持 HTTPS 或本机 HTTP。';
  $('dynamicHint').hidden=c.frequency!=='dynamic';$('protectBox').hidden=!['global','codex'].includes(selected);
- $('preview').textContent=online?'用 '+(c.model||'所选模型')+' 试写':'试写当前规则';
+ $('preview').textContent=mode==='host'?'生成试写指令':online?'用 '+(c.model||'所选模型')+' 试写':'试写当前规则';
  $('preview').style.whiteSpace='normal';$('preview').style.overflowWrap='anywhere';
- $('previewHelp').textContent=online?'自动预览仅用离线规则。手动试写将调用所选服务，不修改会话。':'试写使用未保存的规则，不读取历史对话。';
+ $('previewHelp').textContent=mode==='host'?'这里只展示模板。保存后，可复制试写指令到对应客户端，由当前会话模型试写。':online?'自动预览仅用离线规则。手动试写将调用所选服务，不修改会话。':'试写使用未保存的规则，不读取历史对话。';
  $('previewError').textContent=''
 }
 function render(){
  nav();sync();const c=current();const global=selected==='global';const own=special(selected);
  $('heading').textContent=apps[selected];$('inheritBox').hidden=global;
  $('enabled').checked=global?draft.enabled:!draft.disabled.includes(selected);
- $('description').textContent=global?'未单独配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+(selected==='codex'?'自动设置新会话的侧栏标题。':selected==='minimax'?'这里配置 CLI Hook。桌面版技能使用宿主模型，按需生成。':'生成标题建议，无法直接改写侧栏。');
+ $('description').textContent=global?'未单独配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+(selected==='codex'&&c.engine!=='host'?'由 Codex 插件自动设置新会话的侧栏标题。':'使用当前会话模型时，能否修改侧栏标题取决于客户端提供的工具。');
  $('custom').checked=own;$('inheritHint').textContent=own?'已独立配置':'跟随全局';
- $('scopeHelp').textContent=own?'可单独修改。关闭独立设置会清除该客户端的覆盖值。':'当前沿用全局设置。打开右侧开关可独立修改。';
+ $('scopeHelp').textContent=own?'可单独修改。关闭独立设置会清除该客户端的覆盖值。':(c.engine==='host'?'正使用本客户端当前会话的模型。':'当前沿用全局设置。')+'打开右侧开关可独立修改。';
  $('fields').hidden=!global&&!own;
  for(const k of ['engine',...keys,'endpoint','key_env']){
  if(typeof c[k]==='boolean')$(k).checked=c[k];else $(k).value=c[k]
@@ -148,6 +154,14 @@ async function trial(manual,id){
  const settings=clone(draft);const c=current();
  if(!prompt){$('result').textContent='输入一条示例任务';$('count').textContent='';return}
  if(selected==='global'){settings.platforms={};settings.overrides={}}
+ if(c.engine==='host'){
+   $('previewError').textContent='';
+   $('previewLabel').textContent=manual?'复制到对应客户端 · 使用已保存规则':'模板示例 · 未调用模型';
+   $('result').textContent=manual?'请用 session-title 只试写一个标题，不修改会话。示例任务为 '+JSON.stringify(prompt):
+     c.template.replaceAll('{app}',apps[a]).replaceAll('{project}','星河游记').replaceAll('{task}','优化地图缩放'.slice(0,c.limit));
+   $('count').textContent=manual?'':'示例内容固定，仅展示排版';
+   return
+ }
  const online=manual&&c.engine!=='local';
  if(!online){settings.platforms[a]='local'}
  if(online&&!await ask('确认使用模型试写', '将示例任务、规则和项目线索发送到 '+(c.engine==='codex'?'当前 Codex 提供商':c.endpoint)+'，可能消耗额度。不会读取真实会话。','开始试写'))return;
@@ -159,7 +173,7 @@ async function trial(manual,id){
  $('previewLabel').textContent=online?'模型试写 · '+c.model:'离线预览';
  $('result').textContent=reply.title||'暂不命名';$('count').textContent=reply.title?Array.from(reply.title).length+' 个字符':'等待更明确的任务，或检查敏感字段。';$('previewError').textContent=''
  }catch(e){if(id===sequence){$('previewError').textContent=e.message;$('result').textContent='暂时无法试写';$('count').textContent=''}}
- finally{if(online){$('preview').disabled=false;$('preview').textContent='用 '+current().model+' 试写'}}
+ finally{if(online&&id===sequence)configMode()}
 }
 function receive(j){
  saved=clone(j.settings);draft=clone(saved);defaults=j.defaults;revision=j.revision;keys=j.scope;host=j.host;dirty=false
@@ -181,7 +195,7 @@ function bind(){
  };
  $('custom').onchange=async()=>{
  if(!aliasesValid()){$('custom').checked=!$('custom').checked;return}
- if($('custom').checked){draft.platforms[selected]=draft.engine;draft.overrides[selected]={}}
+ if($('custom').checked){draft.platforms[selected]=current().engine;draft.overrides[selected]={}}
  else{
  if(!await ask('恢复跟随全局设置？','将移除 '+apps[selected]+' 的独立规则，保存后生效。','恢复跟随')){$('custom').checked=true;return}
  delete draft.platforms[selected];delete draft.overrides[selected]
@@ -193,7 +207,7 @@ function bind(){
  $('jump').onclick=()=>$('previewBox').scrollIntoView({behavior:'smooth'});
  $('cancel').onclick=()=>{draft=clone(saved);dirty=false;render();say('已放弃修改。')};
  $('reset').onclick=async()=>{
- if(!await ask('重置全部命名设置？','将所有客户端、别名和模型切回离线默认值。保存前可以放弃修改。','重置草稿'))return;
+ if(!await ask('重置全部命名设置？','清空别名和独立设置，所有客户端重新跟随当前会话模型。保存前可以放弃修改。','重置草稿'))return;
  draft=clone(defaults);selected='global';dirty=true;render();say('已重置草稿，尚未保存。')
  };
  $('save').onclick=async()=>{
