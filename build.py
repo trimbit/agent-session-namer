@@ -51,7 +51,7 @@ def build(exclude=()):
         path = Path("plugins") / (NAME if app == "minimax" else app)
         m = dict(
             name=NAME,
-            version="2.2.0",
+            version="2.3.0",
             description="自动设置 Codex 标题" if app == "codex" else "按自定义规则生成会话标题建议",
         )
         put(
@@ -67,6 +67,8 @@ def build(exclude=()):
                 path / "skills/session-settings" / target,
                 (ROOT / source).read_text("utf8").replace("__HOST__", app.split("-")[0]),
             )
+        for file in ("models.py", "codex_rpc.py"):
+            put(path / file, (ROOT / file).read_text("utf8"))
         if app == "minimax":
             put(path / "engine.py", (ROOT / "engine.py").read_text("utf8"))
             put(path / "handler.py", (ROOT / "handler.py").read_text("utf8"))
@@ -149,7 +151,6 @@ def build(exclude=()):
             put(path / "hooks/hooks.json", dict(hooks=hooks))
         source = "./" + path.as_posix()
         if app == "codex":
-            put(path / "codex_rpc.py", (ROOT / "codex_rpc.py").read_text("utf8"))
             put(
                 path / "plugin.json", dict(m, extensions={"com.openai": {"hooks": "./hooks/hooks.json"}})
             )

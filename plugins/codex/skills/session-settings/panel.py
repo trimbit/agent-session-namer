@@ -53,6 +53,7 @@ class Panel(ThreadingHTTPServer):
         self.connection_id = 0
         self.lock = threading.Lock()
         self.preview = threading.Lock()
+        self.readers = {a: threading.Lock() for a in E.PLATFORMS}
         self.timeout = 0.5
 
     def listen(self):
@@ -143,6 +144,24 @@ class Request(BaseHTTPRequestHandler):
                 return self.send(200, {})
             if self.path == "/load":
                 return self.send(200, snapshot())
+            if self.path == "/models":
+                import models
+
+                app = body.get("app")
+                if app not in E.PLATFORMS:
+                    return self.send(400, {"error": "请选择客户端。"})
+                gate = s.readers[app]
+                if not gate.acquire(False):
+                    return self.send(429, {"error": "正在读取，请稍候。"})
+                try:
+                    result = models.catalog(app)
+                except Exception:
+                    return self.send(
+                        422, {"error": "未读到可选模型，请检查该客户端是否已安装并登录，或稍后重试。"}
+                    )
+                finally:
+                    gate.release()
+                return self.send(200, result)
             if self.path not in ("/preview", "/save"):
                 return self.send(404, {})
             c = body["settings"]

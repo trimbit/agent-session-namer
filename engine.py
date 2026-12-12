@@ -103,7 +103,7 @@ def validate(c):
     if type(c["limit"]) is not int or type(c["max_chars"]) is not int:
         raise ValueError("字数须为整数")
 
-    if c["engine"] not in ("host", "local", "codex", "api") or c["effort"] not in (
+    if c["engine"] not in ("host", "local", "codex", "api", "native") or c["effort"] not in (
         "low",
         "medium",
         "high",
@@ -127,7 +127,7 @@ def validate(c):
     ):
         raise ValueError("别名应为非空文本到项目名的 JSON 对象")
     if any(p not in PLATFORMS for p in c["disabled"]) or any(
-        p not in PLATFORMS or e not in ("host", "local", "codex", "api")
+        p not in PLATFORMS or e not in ("host", "local", "codex", "api", "native")
         for p, e in c["platforms"].items()
     ):
         raise ValueError("客户端配置无效")
@@ -305,9 +305,13 @@ def generate(c, app, text, folder=""):
 输出一行 项目名-工作内容简写。保留正式项目名、缩写和明确的版本。优先用户指定项目，再看别名与目录，不使用随机目录、地名代替所属项目。不明确所属项目用通用。仅寒暄时输出 WAIT。标题中不加入解释或标点前缀。
 工作内容最多{n}字符，风格为{c["style"]}，去除过程性套话。例：旅行手记-长沙活城重塑。
 {c["extra"]}"""
-        raw = (sol if mode == "codex" else api)(
-            c, rule, json.dumps(dict(project=hint, folder=folder, prompt=text), ensure_ascii=False)
-        )
+        payload = json.dumps(dict(project=hint, folder=folder, prompt=text), ensure_ascii=False)
+        if mode == "native" and app != "codex":
+            import models
+
+            raw = models.generate(app, c, rule, payload)
+        else:
+            raw = (sol if mode in ("codex", "native") else api)(c, rule, payload)
         if raw == "WAIT":
             return ""
         if "\n" in raw or len(raw) > 150:
