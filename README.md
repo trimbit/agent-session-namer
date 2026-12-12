@@ -6,7 +6,7 @@
 - **双端真改侧栏**：
   - **Antigravity**：通过本机 `ConversationService`（`GetConversation` / `UpdateConversation`）读写当前会话 `annotations.title`，自动跳过子代理会话并保护手动标题。
   - **Codex**：通过 `codex app-server` JSON-RPC（`thread/read` / `thread/name/set`）读写当前会话标题，支持自定义 `model_providers`（含 `http_headers` 隔离传递）。
-- **默认零额外调用**：`host` 模式在首轮明确任务时由 Hook 注入命名规则及插件自带的安全 `rename` 命令，由当前对话模型顺手完成改名（沙箱受限时自动回退为建议标题）。
+- **默认零额外调用**：`host` 模式在首轮明确任务时由 Hook 注入命名规则及插件自带的安全 `rename` 命令，由当前对话模型顺手完成改名（Codex 下请求沙箱外提权执行以连通 `codex app-server`，提权被拒或受限时自动回退为建议标题）。
 
 ## 命名引擎
 

@@ -43,6 +43,8 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
     assert.match(codexCtx, /星河游记/);
     assert.match(codexCtx, /codex-only-rule/);
     assert.match(codexCtx, /rename codex/);
+    assert.match(codexCtx, /沙箱外/);
+    assert.match(codexCtx, /require_escalated/);
     assert.match(codexCtx, new RegExp(codexSid));
     assert.doesNotMatch(codexCtx, /改进地图拖动功能/);
     // Second trigger skipped in `once` mode
