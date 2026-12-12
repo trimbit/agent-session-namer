@@ -61,3 +61,7 @@ codex plugin add agent-session-namer@session-namer
 生成脚本把共享的 engine.py、handler.py 和技能打进独立目录，避免宿主只复制一个插件目录时找不到依赖。修改共享文件后运行 `python build.py`。各端安装与验证边界见 [测试说明](TESTING.md)。
 
 参考 [Codex 插件](https://developers.openai.com/plugins/build/plugins)、[WorkBuddy 插件](https://www.workbuddy.cn/docs/cli/plugins)、[ZCode 插件](https://zcode.z.ai/cn/docs/plugin)、[MiniMax 插件规范](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/plugins/package-format-v1.md)、[Antigravity 插件](https://antigravity.google/docs/build-plugins/)。
+
+## 许可证
+
+本项目采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。
