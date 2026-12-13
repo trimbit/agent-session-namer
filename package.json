@@ -1,7 +1,7 @@
 {
   "name": "agent-session-namer",
-  "version": "3.0.0",
-  "description": "Zero-dependency Node.js session naming plugin for Antigravity and Codex (macOS & Windows).",
+  "version": "3.1.0",
+  "description": "Zero-dependency Node.js session naming plugin for Antigravity, Codex, and OpenCode (macOS & Windows).",
   "type": "module",
   "private": true,
   "engines": {

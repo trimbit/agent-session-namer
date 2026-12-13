@@ -1,5 +1,5 @@
 /**
- * Generate directly installable plugin folders for Codex and Antigravity.
+ * Generate directly installable plugin folders for Codex, Antigravity, and OpenCode.
  * Zero third-party dependencies (Node.js >= 20).
  */
 
@@ -117,7 +117,7 @@ function readRoot(name) {
 export function build() {
   const icon = makeBadgePng();
 
-  for (const app of ["codex", "antigravity"]) {
+  for (const app of ["codex", "antigravity", "opencode"]) {
     const base = path.posix.join("plugins", app);
     const meta = {
       name: NAME,
@@ -125,12 +125,11 @@ export function build() {
       description:
         app === "codex"
           ? "自动设置 Codex 会话标题（支持当前模型与后台静默改侧栏）"
-          : "自动设置 Antigravity 会话标题（支持当前模型与后台静默改侧栏）",
+          : app === "antigravity"
+            ? "自动设置 Antigravity 会话标题（支持当前模型与后台静默改侧栏）"
+            : "自动设置 OpenCode 会话标题（原生 title 钩子与后台静默改侧栏）",
     };
 
-    for (const file of ["core.mjs", "clients.mjs", "hook.mjs"]) {
-      put(`${base}/${file}`, readRoot(file));
-    }
     put(
       `${base}/skills/session-title/SKILL.md`,
       readRoot("title-skill.md").replaceAll("__HOST__", app)
@@ -144,6 +143,22 @@ export function build() {
       readRoot("panel.mjs").replaceAll("__HOST__", app)
     );
     put(`${base}/skills/session-settings/panel.html`, readRoot("panel.html"));
+
+    if (app === "opencode") {
+      // Top-level .js entry (OpenCode auto-loader scans .js/.ts) re-exports from subfolder so only 1 plugin loads.
+      put(
+        `${base}/${NAME}.js`,
+        `export { default } from "./${NAME}/opencode-plugin.mjs";`
+      );
+      for (const file of ["core.mjs", "clients.mjs", "hook.mjs", "opencode-plugin.mjs"]) {
+        put(`${base}/${NAME}/${file}`, readRoot(file));
+      }
+      continue;
+    }
+
+    for (const file of ["core.mjs", "clients.mjs", "hook.mjs"]) {
+      put(`${base}/${file}`, readRoot(file));
+    }
 
     if (app === "antigravity") {
       put(`${base}/plugin.json`, {

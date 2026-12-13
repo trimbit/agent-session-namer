@@ -7,8 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const VERSION = "3.0.0";
-export const PLATFORMS = Object.freeze(["codex", "antigravity"]);
+export const VERSION = "3.1.0";
+export const PLATFORMS = Object.freeze(["codex", "antigravity", "opencode"]);
 export const ENGINES = Object.freeze(["host", "client", "api", "local"]);
 export const EFFORTS = Object.freeze(["low", "medium", "high"]);
 export const LANGUAGES = Object.freeze([
@@ -31,7 +31,7 @@ export const SCOPED = Object.freeze([
   "protect",
 ]);
 
-export const MODEL_RE = /^[\w][\w./:-]{0,119}$/;
+export const MODEL_RE = /^[\w][\w./:#-]{0,119}$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z_0-9]*$/;
 
 export const DEFAULT = Object.freeze({
@@ -546,6 +546,7 @@ export function generateLocal(c, app, text, cwdOrFolder = "") {
   let project = hint || folder || "通用";
 
   let task = text.replace(/^(?:【任务命令】|#+|帮我|请你|请|把|给|对|为|在|\s)+/, "");
+  task = task.replace(project, "");
   if (hint) {
     for (const [alias, canonical] of Object.entries(c.aliases || {})) {
       if (canonical === hint) {
@@ -553,9 +554,7 @@ export function generateLocal(c, app, text, cwdOrFolder = "") {
       }
     }
   }
-  task = task
-    .replace(project, "")
-    .replace(/^[「」《》 #：:\-，的]+|[「」《》 #：:\-，的]+$/g, "");
+  task = task.replace(/^[「」《》 #：:\-，的]+|[「」《》 #：:\-，的]+$/g, "");
   task = task.split(/[。！；\n]/)[0];
   if (!task) return "";
   if (!hint && folder && folder.length > 40) project = "通用";

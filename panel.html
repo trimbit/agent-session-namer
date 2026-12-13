@@ -68,9 +68,9 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 const $=id=>document.getElementById(id);
 const token=location.hash.slice(1)||sessionStorage.getItem('asn-key');
 if(token){sessionStorage.setItem('asn-key',token);history.replaceState(null,'',location.pathname)}
-const apps={global:"全局默认",codex:"Codex",antigravity:"Antigravity"};
-const tags=['◎','CX','AG'];
-const allClients=['codex','antigravity'];
+const apps={global:"全局默认",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"};
+const tags=['◎','CX','AG','OC'];
+const allClients=['codex','antigravity','opencode'];
 let host='codex',selected='global',saved,draft,defaults,keys,revision,hasPrevious=false,recentErrors={},recentActivity={};
 let dirty=false,timer,sequence=0,closed=false,heartbeat,saving=false;
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -148,7 +148,7 @@ function renderChoices(){
   const clients=scopeClients(),busy=clients.filter(a=>loading.has(a)).length;
   const button=$('fetchModels');
   button.disabled=busy>0;
-  button.textContent=busy?'读取中…':selected==='global'?'读取两端模型':'读取可选模型';
+  button.textContent=busy?'读取中…':selected==='global'?'读取三端模型':'读取可选模型';
   const box=$('clientModels');box.replaceChildren();
   for(const a of clients){
     const result=catalogs.get(a),mode=clientMode(a),fixed=mode==='client';
@@ -195,7 +195,7 @@ function renderRecentError(){
 }
 
 const statusLabels={applied:'已应用',suggested:'建议标题',requested:'已注入规则',changed:'手改停手'};
-const reasonLabels={manual_edit:'检测到手动改名',concurrent_edit:'并发手动改名',no_local_api:'本机接口不可用'};
+const reasonLabels={manual_edit:'检测到手动改名',concurrent_edit:'并发手动改名',no_local_api:'本机接口不可用',native_title_hook:'OpenCode 原生标题钩子'};
 function renderRecentActivity(){
   const list=$('activityList');list.replaceChildren();
   const clients=selected==='global'?allClients:[selected];
@@ -248,8 +248,8 @@ function configMode(){
   $('languageBox').hidden=mode==='local';
   $('extraBox').hidden=mode==='local';
   $('privacy').textContent=
-    mode==='host'?'由当前对话模型顺手拟题，并通过插件内置安全命令写入侧栏（沙箱受限时附建议标题），无额外调用费用。':
-    mode==='client'?'后台起一次无痕只读调用（Codex CLI / agy --print），直接静默更新侧栏标题，不占用主对话上下文。':
+    mode==='host'?(selected==='opencode'?'由 OpenCode 原生 title 钩子按本规则直接生成并更新侧栏，零额外调用、不占主对话上下文。':'由当前对话模型顺手拟题，并通过插件内置安全命令写入侧栏（沙箱受限时附建议标题），无额外调用费用。'):
+    mode==='client'?'后台起一次无痕只读调用（Codex CLI / agy --print / opencode run --archived），直接静默更新侧栏标题，不占用主对话上下文。':
     mode==='api'?'后台调用 OpenAI 兼容 Chat Completions 接口，并静默更新侧栏。仅支持 HTTPS 或本机 HTTP。':
     '完全离线按别名和首句截取，不联网。风格填“极简”会额外缩短摘要。';
   $('dynamicHint').hidden=c.frequency!=='dynamic';
@@ -264,7 +264,7 @@ function render(){
   $('heading').textContent=apps[selected];
   $('inheritBox').hidden=isGlobal;
   $('enabled').checked=isGlobal?draft.enabled:!draft.disabled.includes(selected);
-  $('description').textContent=isGlobal?'未独立配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+'支持 Codex 与 Antigravity 侧栏改名，并自带手动标题保护。';
+  $('description').textContent=isGlobal?'未独立配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+'支持 Codex、Antigravity 与 OpenCode 侧栏改名，并自带手动标题保护。';
   $('custom').checked=own;$('inheritHint').textContent=own?'已独立配置':'跟随全局';
   $('scopeHelp').textContent=own?'可单独调整该端引擎、模型与风格；关闭会清除独立覆盖值。':'当前继承全局默认设置；打开右侧开关可独立定制。';
   $('fields').hidden=!isGlobal&&!own;

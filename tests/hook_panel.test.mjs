@@ -357,6 +357,7 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
     assert.equal(typeof report.clients, "object");
     assert.equal(typeof report.plugins.codex.installed, "boolean");
     assert.equal(typeof report.plugins.antigravity.installed, "boolean");
+    assert.equal(typeof report.plugins.opencode.installed, "boolean");
     assert.equal(report.recentErrors.codex.stage, "test_stage");
     assert.equal(report.recentErrors.codex.message, "mock failure");
 

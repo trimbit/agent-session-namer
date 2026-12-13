@@ -1,6 +1,6 @@
 /**
  * Unified Hook entry, background rename worker, and safe `rename` CLI subcommand
- * for Codex (UserPromptSubmit) and Antigravity (PreInvocation).
+ * for Codex (UserPromptSubmit), Antigravity (PreInvocation), and OpenCode.
  * Zero third-party dependencies (Node.js >= 20).
  */
 
@@ -14,8 +14,10 @@ import { fileURLToPath } from "node:url";
 import {
   getAgyApiConfig,
   getAgyConversation,
+  getOpencodeSession,
   runClientGenerator,
   updateAgyTitle,
+  updateOpencodeTitle,
   withCodexRpc,
 } from "./clients.mjs";
 import {
@@ -81,7 +83,7 @@ export function readRecentActivity(app) {
   }
 }
 
-function recordActivity(app, { status, title = "", engine = "", reason = "" }) {
+export function recordActivity(app, { status, title = "", engine = "", reason = "" }) {
   if (!PLATFORMS.includes(app) || !ACTIVITY_STATUSES.has(status)) return;
   try {
     const entry = {
@@ -116,8 +118,8 @@ function sanitizeSid(app, sid) {
     if (!UUID_RE.test(s)) throw new Error("Codex 会话 ID 格式无效");
     return s.toLowerCase();
   }
-  if (app === "antigravity") {
-    if (!AGY_ID_RE.test(s)) throw new Error("Antigravity 会话 ID 格式无效");
+  if (app === "antigravity" || app === "opencode") {
+    if (!AGY_ID_RE.test(s)) throw new Error(`${app} 会话 ID 格式无效`);
     return s;
   }
   throw new Error("未知客户端");
@@ -182,7 +184,9 @@ export function buildHostResponse(app, c, prompt, cwd, sid, scriptPath = THIS_FI
   const renameCmd =
     app === "antigravity"
       ? `node ${shellQuote(scriptPath)} rename antigravity "<标题>"`
-      : `node ${shellQuote(scriptPath)} rename codex "<标题>" --sid ${shellQuote(sid)}`;
+      : app === "opencode"
+        ? `node ${shellQuote(scriptPath)} rename opencode "<标题>" --sid ${shellQuote(sid)}`
+        : `node ${shellQuote(scriptPath)} rename codex "<标题>" --sid ${shellQuote(sid)}`;
 
   const renameInstruction =
     app === "codex"
@@ -357,6 +361,42 @@ export async function applyRename(
     return { status: "applied", title };
   }
 
+  if (app === "opencode") {
+    const getSess = deps.getOpencodeSession || getOpencodeSession;
+    const setTitle = deps.updateOpencodeTitle || updateOpencodeTitle;
+
+    const sess = await getSess(sid);
+    if (sess?.parentID) {
+      return { status: "skipped", reason: "subagent" };
+    }
+    const old = sess?.title || "";
+    if (!force && protect && prev?.title && prev.title !== old) {
+      const record = { status: "changed" };
+      if (turn) record.turn = turn;
+      writeAtomic(statePath, record);
+      recordActivity(app, {
+        status: "changed",
+        title: "",
+        engine: engineLabel,
+        reason: "manual_edit",
+      });
+      return { status: "changed", reason: "manual_edit", current: old };
+    }
+    if (title !== old) {
+      await setTitle(sid, title);
+    }
+    const record = { status: "applied", title };
+    if (turn) record.turn = turn;
+    writeAtomic(statePath, record);
+    recordActivity(app, {
+      status: "applied",
+      title,
+      engine: engineLabel,
+      reason: "",
+    });
+    return { status: "applied", title };
+  }
+
   throw new Error("未知客户端");
 }
 
@@ -434,6 +474,33 @@ async function generateAndRename(app, sid, prompt, cwd, c, prior, turn, deps = {
     }
     if (title !== old) {
       await setTitle(sid, title, env);
+    }
+    return { status: "applied", title };
+  }
+
+  if (app === "opencode") {
+    const getSess = deps.getOpencodeSession || getOpencodeSession;
+    const setTitle = deps.updateOpencodeTitle || updateOpencodeTitle;
+
+    const sess = await getSess(sid);
+    if (sess?.parentID) return null;
+    const old = sess?.title || "";
+    if (prior?.title && c.protect && prior.title !== old) {
+      return { status: "changed", reason: "manual_edit" };
+    }
+    const title = await gen(c, "opencode", prompt, cwd);
+    if (!title) return null;
+
+    // Only treat in-flight title changes as manual concurrent edits if we already owned the title
+    // (avoids racing against OpenCode's own initial auto-title on turn 1).
+    if (prior?.title && c.protect) {
+      const after = (await getSess(sid))?.title || "";
+      if (after !== old) {
+        return { status: "changed", reason: "concurrent_edit" };
+      }
+    }
+    if (title !== old) {
+      await setTitle(sid, title);
     }
     return { status: "applied", title };
   }
@@ -549,7 +616,7 @@ export async function handleHook(app, event, deps = {}) {
   }
 }
 
-function recordError(app, stage, err) {
+export function recordError(app, stage, err) {
   try {
     const safeMsg = clean(String(err?.message || "")).slice(0, 120);
     writeAtomic(path.join(dataDir(), `error-${app}.json`), {
@@ -642,7 +709,7 @@ export async function runDoctor(deps = {}) {
       diagnoseFn = clientsMod.diagnoseClients;
     }
     if (typeof diagnoseFn === "function") {
-      clients = await Promise.resolve(diagnoseFn(env));
+      clients = await Promise.resolve(diagnoseFn({ env }));
     } else {
       clients = {
         nodeVersion: process.version,
@@ -653,6 +720,7 @@ export async function runDoctor(deps = {}) {
           hasLocalApi: Boolean(getAgyApiConfig(env)),
           error: "diagnoseClients unavailable",
         },
+        opencode: { ok: false, error: "diagnoseClients unavailable" },
       };
     }
   } catch (err) {
@@ -674,6 +742,9 @@ export async function runDoctor(deps = {}) {
     "local"
   );
 
+  const opencodeEntry = path.join(home, ".config", "opencode", "plugins", "agent-session-namer.js");
+  const opencodeLibDir = path.join(home, ".config", "opencode", "plugins", "agent-session-namer");
+
   const inspectPlugin = (dir) => ({
     installed: fs.existsSync(dir),
     hasHook: fs.existsSync(path.join(dir, "hook.mjs")),
@@ -683,12 +754,18 @@ export async function runDoctor(deps = {}) {
   const plugins = {
     antigravity: inspectPlugin(agyPluginDir),
     codex: inspectPlugin(codexPluginDir),
+    opencode: {
+      installed: fs.existsSync(opencodeEntry) && fs.existsSync(opencodeLibDir),
+      hasHook: fs.existsSync(path.join(opencodeLibDir, "opencode-plugin.mjs")),
+      path: opencodeEntry,
+    },
   };
 
   const recentErrors = readSafeErrors();
   const recentActivity = {
     codex: readRecentActivity("codex").length,
     antigravity: readRecentActivity("antigravity").length,
+    opencode: readRecentActivity("opencode").length,
   };
 
   return {
@@ -716,7 +793,12 @@ async function runRenameCli(argv) {
     }
   }
   if (!sid) {
-    sid = app === "antigravity" ? process.env.ANTIGRAVITY_CONVERSATION_ID : process.env.CODEX_THREAD_ID;
+    sid =
+      app === "antigravity"
+        ? process.env.ANTIGRAVITY_CONVERSATION_ID
+        : app === "opencode"
+          ? process.env.OPENCODE_SESSION_ID
+          : process.env.CODEX_THREAD_ID;
   }
   const c = effective(loadConfig(), app);
   const outcome = await applyRename(app, sid, title, {

@@ -11,9 +11,15 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const LIB_DIR = fs.existsSync(path.join(HERE, "core.mjs"))
-  ? HERE
-  : path.resolve(HERE, "..", "..");
+const LIB_CANDIDATES = [
+  HERE,
+  path.resolve(HERE, "..", ".."),
+  path.resolve(HERE, "..", "..", "agent-session-namer"),
+  path.resolve(HERE, "..", "..", "plugins", "agent-session-namer"),
+];
+const LIB_DIR =
+  LIB_CANDIDATES.find((dir) => fs.existsSync(path.join(dir, "core.mjs"))) ||
+  path.resolve(HERE, "..", "..");
 
 const E = await import(pathToFileURL(path.join(LIB_DIR, "core.mjs")).href);
 const C = await import(pathToFileURL(path.join(LIB_DIR, "clients.mjs")).href);

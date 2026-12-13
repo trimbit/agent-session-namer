@@ -1,5 +1,5 @@
 /**
- * Cross-platform (macOS & Windows) adapters for Codex and Antigravity.
+ * Cross-platform (macOS & Windows) adapters for Codex, Antigravity, and OpenCode.
  * Zero third-party dependencies. Discovery runs only on explicit request.
  */
 
@@ -96,6 +96,35 @@ export function findAgy() {
     if (isFile(p)) return p;
   }
   throw new Error("未找到 agy，请先安装 Antigravity CLI 或将其加入 PATH。");
+}
+
+export function findOpencode() {
+  const fromPath = which("opencode");
+  if (fromPath) return fromPath;
+
+  const extra = IS_WIN
+    ? [
+        process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "opencode", "opencode.exe"),
+        path.join(os.homedir(), ".opencode", "bin", "opencode.exe"),
+        path.join(os.homedir(), ".local", "bin", "opencode.exe"),
+      ]
+    : IS_MAC
+      ? [
+          "/opt/homebrew/bin/opencode",
+          "/usr/local/bin/opencode",
+          path.join(os.homedir(), ".opencode/bin/opencode"),
+          path.join(os.homedir(), ".local/bin/opencode"),
+        ]
+      : [
+          path.join(os.homedir(), ".opencode/bin/opencode"),
+          path.join(os.homedir(), ".local/bin/opencode"),
+          "/usr/local/bin/opencode",
+        ];
+
+  for (const p of extra) {
+    if (isFile(p)) return p;
+  }
+  throw new Error("未找到 opencode，请先安装 OpenCode CLI 或将其加入 PATH。");
 }
 
 function runCommand(cmd, args, { stdin = "", cwd, timeoutMs = 45_000, env = process.env } = {}) {
@@ -469,9 +498,54 @@ export async function runAgyPrint(c, instructions, payload) {
   }
 }
 
+export function parseOpencodeNdjson(output) {
+  const texts = [];
+  let sawJson = false;
+  for (const rawLine of String(output || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const msg = JSON.parse(line);
+      sawJson = true;
+      if (msg?.type === "text" && typeof msg.part?.text === "string") {
+        texts.push(msg.part.text);
+      }
+    } catch {
+      // ignore non-JSON lines when NDJSON is present
+    }
+  }
+  if (sawJson) return texts.join("").trim();
+  return String(output || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith(">"))
+    .join("\n")
+    .trim();
+}
+
+export async function runOpencodeRun(c, instructions, payload) {
+  const exe = findOpencode();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-opencode-"));
+  try {
+    const { stdout } = await runCommand(
+      exe,
+      ["run", "--archived", "--format", "json", "--model", c.model, `${instructions}\n${payload}`],
+      {
+        cwd: tmp,
+        timeoutMs: 48_000,
+        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+      }
+    );
+    return parseOpencodeNdjson(stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 export async function runClientGenerator(app, c, instructions, payload) {
   if (app === "codex") return runCodexExec(c, instructions, payload);
   if (app === "antigravity") return runAgyPrint(c, instructions, payload);
+  if (app === "opencode") return runOpencodeRun(c, instructions, payload);
   throw new Error("不支持的客户端");
 }
 
@@ -518,6 +592,25 @@ export async function listModels(app) {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
     source = "Antigravity · agy models";
+  } else if (app === "opencode") {
+    const exe = findOpencode();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-opencode-"));
+    try {
+      const { stdout } = await runCommand(exe, ["models"], {
+        cwd: tmp,
+        timeoutMs: 15_000,
+        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+      });
+      for (const rawLine of stdout.split(/\r?\n/)) {
+        const id = rawLine.trim();
+        if (!id || id.includes(" ")) continue;
+        const shortName = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+        addModelRow(rows, id, shortName);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    source = "OpenCode · opencode models";
   } else {
     throw new Error("未知客户端");
   }
@@ -586,6 +679,48 @@ export async function updateAgyTitle(conversationId, title, env = process.env) {
   );
 }
 
+// --- OpenCode local server API via `opencode api` ---
+
+export async function getOpencodeSession(sessionID, { opencodeBin } = {}) {
+  const exe = opencodeBin || findOpencode();
+  const { stdout } = await runCommand(
+    exe,
+    ["api", "session.get", "--param", `sessionID=${sessionID}`],
+    {
+      timeoutMs: 10_000,
+      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+    }
+  );
+  const parsed = JSON.parse(stdout);
+  return parsed?.data ?? parsed;
+}
+
+export async function updateOpencodeTitle(sessionID, title, { opencodeBin } = {}) {
+  const exe = opencodeBin || findOpencode();
+  const { stdout } = await runCommand(
+    exe,
+    [
+      "api",
+      "session.update",
+      "--param",
+      `sessionID=${sessionID}`,
+      "--data",
+      JSON.stringify({ title }),
+    ],
+    {
+      timeoutMs: 10_000,
+      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+    }
+  );
+  if (!stdout) return { id: sessionID, title };
+  try {
+    const parsed = JSON.parse(stdout);
+    return parsed?.data ?? parsed;
+  } catch {
+    return { id: sessionID, title };
+  }
+}
+
 function sanitizeDiagnosticError(err) {
   const msg = clean(err instanceof Error ? err.message : String(err || "")).slice(0, 200);
   if (!msg || isSensitive(msg)) return "客户端检测失败";
@@ -593,13 +728,14 @@ function sanitizeDiagnosticError(err) {
 }
 
 /**
- * Return a secret-free diagnostic snapshot for Node, Codex CLI, and Antigravity CLI/API.
+ * Return a secret-free diagnostic snapshot for Node, Codex, Antigravity, and OpenCode.
  * Never exposes tokens, headers, local API origins, or credentials.
  */
 export function diagnoseClients({
   env = process.env,
   findCodexFn = findCodex,
   findAgyFn = findAgy,
+  findOpencodeFn = findOpencode,
 } = {}) {
   let codex;
   try {
@@ -616,10 +752,18 @@ export function diagnoseClients({
     antigravity = { ok: false, hasLocalApi, error: sanitizeDiagnosticError(err) };
   }
 
+  let opencode;
+  try {
+    opencode = { ok: true, path: String(findOpencodeFn()) };
+  } catch (err) {
+    opencode = { ok: false, error: sanitizeDiagnosticError(err) };
+  }
+
   return {
     nodeVersion: process.version,
     platform: process.platform,
     codex,
     antigravity,
+    opencode,
   };
 }

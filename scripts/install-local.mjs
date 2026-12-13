@@ -1,19 +1,23 @@
 #!/usr/bin/env node
 /**
- * Build and install/refresh local Antigravity & Codex plugins on macOS and Windows.
+ * Build and install/refresh local Antigravity, Codex, and OpenCode plugins on macOS and Windows.
  * Zero third-party dependencies (Node.js >= 20).
  */
 
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MARKETPLACE_NAME, PLUGIN_NAME, build } from "../build.mjs";
-import { findAgy, findCodex } from "../clients.mjs";
+import { findAgy, findCodex, findOpencode } from "../clients.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AGY_PLUGIN_DIR = path.join(ROOT, "plugins", "antigravity");
+const OPENCODE_PLUGIN_DIR = path.join(ROOT, "plugins", "opencode");
 const CODEX_SELECTOR = `${PLUGIN_NAME}@${MARKETPLACE_NAME}`;
+const ALL_TARGETS = ["antigravity", "codex", "opencode"];
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
 const MACOS_DEFAULT_GUI_DIRS = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
@@ -165,13 +169,58 @@ function installCodex({ exe, runCliFn, dryRun }) {
   };
 }
 
+function installOpencode({ exe, dryRun, homeDir = os.homedir() }) {
+  const cfgDir = path.join(homeDir, ".config", "opencode");
+  const pluginsDir = path.join(cfgDir, "plugins");
+  const skillsDir = path.join(cfgDir, "skills");
+  const entryDest = path.join(pluginsDir, `${PLUGIN_NAME}.js`);
+  const legacyMjs = path.join(pluginsDir, `${PLUGIN_NAME}.mjs`);
+  const libDest = path.join(pluginsDir, PLUGIN_NAME);
+  const titleSkillDest = path.join(skillsDir, "session-title");
+  const settingsSkillDest = path.join(skillsDir, "session-settings");
+  const existed = fs.existsSync(entryDest) || fs.existsSync(libDest);
+
+  if (!dryRun) {
+    try {
+      fs.mkdirSync(pluginsDir, { recursive: true });
+      fs.mkdirSync(skillsDir, { recursive: true });
+      fs.rmSync(legacyMjs, { force: true });
+      fs.copyFileSync(path.join(OPENCODE_PLUGIN_DIR, `${PLUGIN_NAME}.js`), entryDest);
+      fs.rmSync(libDest, { recursive: true, force: true });
+      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, PLUGIN_NAME), libDest, { recursive: true });
+      fs.rmSync(titleSkillDest, { recursive: true, force: true });
+      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, "skills", "session-title"), titleSkillDest, {
+        recursive: true,
+      });
+      fs.rmSync(settingsSkillDest, { recursive: true, force: true });
+      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, "skills", "session-settings"), settingsSkillDest, {
+        recursive: true,
+      });
+    } catch (err) {
+      return {
+        status: "failed",
+        path: exe,
+        error: `OpenCode 插件复制失败: ${err?.message || err}`,
+      };
+    }
+  }
+
+  return {
+    status: existed && !dryRun ? "refreshed" : "installed",
+    path: exe,
+    dest: entryDest,
+  };
+}
+
 export function installLocal({
   buildFn = build,
   findAgyFn = findAgy,
   findCodexFn = findCodex,
+  findOpencodeFn = findOpencode,
   runCliFn = runCli,
+  homeDir = os.homedir(),
   dryRun = false,
-  targets = ["antigravity", "codex"],
+  targets = ALL_TARGETS,
 } = {}) {
   if (!dryRun) {
     buildFn();
@@ -203,6 +252,18 @@ export function installLocal({
     }
   }
 
+  if (targets.includes("opencode")) {
+    let exe;
+    try {
+      exe = findOpencodeFn();
+    } catch (err) {
+      results.opencode = { status: "skipped", reason: err.message };
+    }
+    if (exe) {
+      results.opencode = installOpencode({ exe, dryRun, homeDir });
+    }
+  }
+
   const values = Object.values(results);
   const failed = values.filter((r) => r.status === "failed");
   const succeeded = values.filter((r) => r.status === "installed" || r.status === "refreshed");
@@ -213,20 +274,20 @@ export function installLocal({
 
 function parseArgs(argv) {
   let dryRun = false;
-  let targets = ["antigravity", "codex"];
+  let targets = [...ALL_TARGETS];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") {
       dryRun = true;
     } else if (a === "--only" && argv[i + 1]) {
       const val = argv[++i].toLowerCase();
-      if (val !== "antigravity" && val !== "codex") {
-        throw new Error(`不支持的 --only 目标: ${val}（可选 antigravity 或 codex）`);
+      if (!ALL_TARGETS.includes(val)) {
+        throw new Error(`不支持的 --only 目标: ${val}（可选 antigravity、codex 或 opencode）`);
       }
       targets = [val];
     } else if (a === "-h" || a === "--help") {
       console.log(
-        "Usage: node scripts/install-local.mjs [--only antigravity|codex] [--dry-run]"
+        "Usage: node scripts/install-local.mjs [--only antigravity|codex|opencode] [--dry-run]"
       );
       process.exit(0);
     }
@@ -257,7 +318,7 @@ function main() {
   if (!summary.ok) {
     const anyFailed = Object.values(summary.results).some((r) => r.status === "failed");
     if (!anyFailed) {
-      console.error("[error] 未检测到可用的 agy 或 codex CLI，未安装任何插件。");
+      console.error("[error] 未检测到可用的 agy、codex 或 opencode CLI，未安装任何插件。");
     }
     process.exit(1);
   }

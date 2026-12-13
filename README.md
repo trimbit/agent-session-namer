@@ -1,22 +1,23 @@
-# Agent Session Namer · 会话命名插件（v3.0 · Node.js）
+# Agent Session Namer · 会话命名插件（v3.1 · Node.js）
 
-面向 **Codex** 与 **Antigravity** 的零依赖会话自动命名插件，原生适配 **macOS** 与 **Windows**。默认跟随当前对话模型（`host`），支持一键读取本机可用模型并切换为后台轻量模型静默改侧栏标题。
+面向 **Codex**、**Antigravity** 与 **OpenCode** 的零依赖会话自动命名插件，原生适配 **macOS** 与 **Windows**。默认跟随当前对话模型（`host`），支持一键读取三端本机可用模型并切换为后台轻量模型静默改侧栏标题。
 
 - **零第三方依赖**：纯 Node.js（ESM `.mjs`，要求 Node 20+），无 `node_modules`、无常驻守护进程、不改客户端数据库。
-- **双端真改侧栏**：
+- **三端真改侧栏**：
   - **Antigravity**：通过本机 `ConversationService`（`GetConversation` / `UpdateConversation`）读写当前会话 `annotations.title`，自动跳过子代理会话并保护手动标题。
-  - **Codex**：通过 `codex app-server` JSON-RPC（`thread/read` / `thread/name/set`）读写当前会话标题，支持自定义 `model_providers`（含 `http_headers` 隔离传递）。
+  - **Codex**：通过 `codex app-server` JSON-RPC（`thread/read` / `thread/name/set`）读写当前会话标题，支持自定义 `model_providers`（含 `http_headers` / `experimental_bearer_token` 隔离传递）。
+  - **OpenCode**：提供 OpenCode v2 原生插件（`setup(ctx)`，兼容 v1 兜底）；默认 `host` 模式直接接管 `ctx.session.hook("title")` 系统提示词（**零额外请求、零对话上下文污染、原生直改侧栏**）；独立引擎模式走 `ctx.session.hook("prompt")` 后台调 `ctx.session.update()` 静默改名。
 - **智能项目识别**：自动向上探测 `.git` 仓库根目录名（同时支持普通 `.git` 目录与 Git Worktree 的 `.git` 文件 `gitdir:` 解析），在子目录或 worktree 中也能准确提取项目名。
-- **默认零额外调用**：`host` 模式在首轮明确任务时由 Hook 注入命名规则及插件自带的安全 `rename` 命令，由当前对话模型顺手完成改名（Codex 下请求沙箱外提权执行以连通 `codex app-server`，提权被拒或受限时自动回退为建议标题）。
+- **默认零额外调用**：`host` 模式不产生额外请求费用（OpenCode 走原生 `title` 钩子；Antigravity / Codex 由 Hook 注入安全 `rename` 命令，沙箱受限时自动回退为建议标题）。
 
 ## 命名引擎
 
 | 引擎 | 说明 | 是否额外计费 | 侧栏改名方式 |
 | --- | --- | --- | --- |
-| `host`（默认） | 跟随当前对话模型，首轮注入规则 | 否 | 对话模型执行内置 `hook.mjs rename`（沙箱受限时附建议标题） |
-| `client` | 指定本端轻量模型（`codex exec --ephemeral` / `agy --print`） | 是 | 后台异步 worker 静默更新侧栏，不污染主对话上下文 |
-| `api` | 自定义 OpenAI 兼容 `/chat/completions`（HTTPS 或本机 HTTP） | 视接口 | 后台异步 worker 静默更新侧栏 |
-| `local` | 纯离线规则按别名与首句截取，不联网 | 否 | 后台异步 worker 静默更新侧栏 |
+| `host`（默认） | 跟随当前对话模型 / 原生标题钩子 | 否 | OpenCode 原生 `title` 钩子直改；Antigravity/Codex 执行内置 `hook.mjs rename`（受限时附建议标题） |
+| `client` | 指定本端轻量模型（`codex exec --ephemeral` / `agy --print` / `opencode run --archived`） | 是 | 后台异步静默更新侧栏，不污染主对话上下文 |
+| `api` | 自定义 OpenAI 兼容 `/chat/completions`（HTTPS 或本机 HTTP） | 视接口 | 后台异步静默更新侧栏 |
+| `local` | 纯离线规则按别名与首句截取，不联网 | 否 | 后台异步静默更新侧栏 |
 
 ## 安装
 
@@ -24,7 +25,7 @@
 
 ### 一键本地构建并安装（推荐源码开发/更新）
 
-在仓库根目录执行一条命令即可完成构建并自动检测安装/刷新本机已有的 **Codex** 与 **Antigravity** 插件（支持 macOS 与 Windows）：
+在仓库根目录执行一条命令即可完成构建并自动检测安装/刷新本机已有的 **Codex**、**Antigravity** 与 **OpenCode** 插件（支持 macOS 与 Windows，也可用 `--only opencode` 单独刷新）：
 
 ```bash
 npm run install:local
@@ -42,6 +43,10 @@ codex plugin add agent-session-namer@session-namer
 ### Antigravity（macOS / Windows）
 
 将 [plugins/antigravity](plugins/antigravity) 目录放入 Antigravity 插件发现路径（如 `~/.gemini/config/plugins/agent-session-namer/`）或在插件设置中导入该目录并启用。
+
+### OpenCode（macOS / Windows）
+
+运行 `npm run install:local -- --only opencode`，或手动将 [plugins/opencode](plugins/opencode) 中的 `agent-session-namer.js` 与 `agent-session-namer/` 复制到 `~/.config/opencode/plugins/`、将 `skills/session-{title,settings}` 复制到 `~/.config/opencode/skills/`，然后执行 `opencode reload` 使后台服务立即生效。
 
 > 若从桌面图标启动客户端时系统 `PATH` 未包含 Homebrew `node`，请在系统环境或客户端设置中确保 `node` 可被发现。
 
@@ -66,7 +71,7 @@ node panel.mjs
 ```
 
 - 仅绑定 `127.0.0.1` 随机端口，使用一次性 URL fragment 令牌并严格校验 `Host`、`Origin`、`X-ASN` 与 CSP；关闭页面后自动退出。
-- 仅在点击 **读取可选模型 / 读取两端模型** 时分别调用 `codex app-server (model/list)` 与 `agy models`，绝不在打开或保存时静默拉取。
+- 仅在点击 **读取可选模型 / 读取三端模型** 时分别调用 `codex app-server (model/list)`、`agy models` 与 `opencode models`，绝不在打开或保存时静默拉取。
 - 每次保存自动备份上一版到 `settings.previous.json`，支持乐观锁冲突拦截与面板内一键 **回滚上一版**，并在各端页签展示最近 Hook 异常诊断。
 - 内置 **最近命名记录** 卡片：展示各端最近 10 条脱敏命名动态（时间、客户端、状态、引擎与标题，来自 `recent-<app>.json`），不保存任何原始 prompt 或敏感凭据。
 
@@ -84,10 +89,10 @@ node panel.mjs
 修改根目录核心文件（`core.mjs`、`clients.mjs`、`hook.mjs`、`panel.mjs`、`panel.html`、`*-skill.md`）后运行：
 
 ```bash
-npm run build         # 同步生成 plugins/codex 与 plugins/antigravity
+npm run build         # 同步生成 plugins/codex、plugins/antigravity 与 plugins/opencode
 npm test              # 使用 Node 原生 node:test 跑全部单测与打包一致性检查
 npm run doctor        # 检查本机配置、客户端 CLI、插件安装状态与最近异常
-npm run install:local # 重新构建并一键安装/刷新本机双端插件
+npm run install:local # 重新构建并一键安装/刷新本机三端插件
 ```
 
 仓库配置了 GitHub Actions 双系统 CI（`.github/workflows/ci.yml`），在 `macos-latest` 与 `windows-latest` × Node 20 / 22 矩阵上自动执行 `node build.mjs`、校验 `plugins` 与 `.agents` 打包产物无漂移，并运行 `npm test`。
