@@ -78,11 +78,11 @@ describe("core config, migration & title parsing", () => {
   });
 
   it("saves and reloads settings atomically", () => {
-    const cfg = { ...cloneDefaults(), limit: 14, aliases: { "muse-go": "Muse后台" } };
+    const cfg = { ...cloneDefaults(), limit: 14, aliases: { "demo-app": "演示后台" } };
     saveConfig(cfg);
     const loaded = loadConfig();
     assert.equal(loaded.limit, 14);
-    assert.equal(loaded.aliases["muse-go"], "Muse后台");
+    assert.equal(loaded.aliases["demo-app"], "演示后台");
   });
 
   it("filters greetings and sensitive secrets", () => {
@@ -97,7 +97,7 @@ describe("core config, migration & title parsing", () => {
   it("preserves hyphenated repo names and falls back on generic subdirectories", () => {
     assert.equal(extractFolderHint("/Users/dev/Code/agent-session-namer"), "agent-session-namer");
     assert.equal(extractFolderHint("/Users/dev/Code/my-cool-web-app"), "my-cool-web-app");
-    assert.equal(extractFolderHint("/Users/dev/Code/muse-go/server"), "muse-go");
+    assert.equal(extractFolderHint("/Users/dev/Code/demo-app/server"), "demo-app");
     assert.equal(extractFolderHint("/Users/dev/Documents/2026-12-13"), "");
     assert.equal(extractFolderHint("/Users/dev/new-chat"), "");
   });
@@ -107,8 +107,8 @@ describe("core config, migration & title parsing", () => {
       project: "agent-session-namer",
       task: "迁移为纯JS",
     });
-    assert.deepEqual(parseModelOutput("`标题：muse-go | 修复重连`", ""), {
-      project: "muse-go",
+    assert.deepEqual(parseModelOutput("`标题：demo-app | 修复重连`", ""), {
+      project: "demo-app",
       task: "修复重连",
     });
     // Fallback when model uses hyphen instead of pipe
@@ -177,19 +177,19 @@ describe("core config, migration & title parsing", () => {
 
   it("parses Codex config.toml custom provider including http_headers", () => {
     const toml = `
-model_provider = "magpie"
+model_provider = "custom_proxy"
 
-[model_providers.magpie]
-name = "Magpie Proxy"
+[model_providers.custom_proxy]
+name = "Custom Proxy"
 base_url = "https://proxy.example/v1"
 wire_api = "responses"
 requires_openai_auth = false
 
-[model_providers.magpie.http_headers]
+[model_providers.custom_proxy.http_headers]
 "x-api-key" = "demo-secret"
 `;
     const parsed = parseCodexProviderToml(toml);
-    assert.equal(parsed.provider, "magpie");
+    assert.equal(parsed.provider, "custom_proxy");
     assert.equal(parsed.config.fields.base_url, "https://proxy.example/v1");
     assert.equal(parsed.config.fields.requires_openai_auth, false);
     assert.equal(parsed.config.http_headers["x-api-key"], "demo-secret");
@@ -261,10 +261,10 @@ base_url = "http://127.0.0.1:11434/v1"
     fs.mkdirSync(bareWorktree, { recursive: true });
     fs.writeFileSync(
       path.join(bareWorktree, ".git"),
-      `gitdir: ${path.join(tmp, "muse-go.git", "worktrees", "wt-bare")}\n`,
+      `gitdir: ${path.join(tmp, "demo-app.git", "worktrees", "wt-bare")}\n`,
       "utf8"
     );
-    assert.equal(extractFolderHint(bareWorktree), "muse-go");
+    assert.equal(extractFolderHint(bareWorktree), "demo-app");
 
     // 5. Malformed .git file falls back safely without throwing
     const badGitRepo = path.join(tmp, "fallback-app");
@@ -277,7 +277,7 @@ base_url = "http://127.0.0.1:11434/v1"
     assert.equal(projectHint(cfg, "修复测试", absWtSubdir), "会话命名助手");
 
     // 7. Cross-platform Windows path string fallback
-    assert.equal(extractFolderHint("C:\\Users\\dev\\muse-go\\server"), "muse-go");
+    assert.equal(extractFolderHint("C:\\Users\\dev\\demo-app\\server"), "demo-app");
     assert.equal(extractFolderHint("C:\\src"), "");
   });
 

@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | `npm run build` & `npm test` | macOS Node.js v26.8.1 | 25/25 全部通过（含三端打包同步与跨平台校验） | Windows 实机回归 |
 | OpenCode `models`、`client` 模式 & v2 原生插件 | 本机 `opencode models`、`opencode run --archived --format json`（`opencode/deepseek-v4.1-flash-free`），以及隔离 `HOME` 下真实 `opencode v2.5.1` 自动加载 `agent-session-namer.js` | 返回 21 个模型；2.9s 真实生成 `agent-session-namer-适配OpenCode原生标题钩子`；隔离实机无错触发 `native_title_hook` | 交互式 OpenCode 侧栏最终标题 UI 走查 |
-| Codex `model/list` & `client` 模式 | 本机 `codex app-server` + `codex exec`（`magpie` 自定义 provider 含 `http_headers` 隔离 `CODEX_HOME`，`workbuddy/deepseek-v4.1-flash`） | 返回 10 个模型；2.9s 真实生成 `agent-session-namer-纯Node.js重构双端适配` | Codex 桌面端新会话自动触发 UI 验收 |
+| Codex `model/list` & `client` 模式 | 本机 `codex app-server` + `codex exec`（自定义 provider 含 `http_headers` 隔离 `CODEX_HOME` 与轻量模型） | 返回 10 个模型；2.9s 真实生成 `agent-session-namer-纯Node.js重构双端适配` | Codex 桌面端新会话自动触发 UI 验收 |
 | Antigravity `agy models` & `client` 模式 | 本机 `agy models` + `agy --print=...`（`gemini-4-hydrogen-low`） | 返回 20 个模型；5.6s 真实生成 `agent-session-namer-增加诊断命令与双端CI` | `PreInvocation` Hook 进程环境变量在桌面端是否继承本地 API |
 | Antigravity `PreInvocation` + `rename` | 本机实装插件触发 `PreInvocation` Hook 并执行 `hook.mjs rename antigravity` | 返回 `status: "applied"`，当前会话侧栏标题真实更新成功 | 桌面端多轮动态模式与手改保护 UI 走查 |
 | 本地热更新（`npm run install:local`） | 一键 `build` 并刷新 Antigravity + Codex + `agy plugin validate --strict` | 双端刷新成功，严格清单校验通过 | Windows 实机重装走查 |

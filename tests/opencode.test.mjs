@@ -196,9 +196,9 @@ describe("OpenCode adapter, native plugin, rename & packaging", () => {
     const prompt = buildOpenCodeTitleSystemPrompt(
       cloneDefaults(),
       "修复登录态刷新",
-      "/Users/dev/Code/muse-go"
+      "/Users/dev/Code/demo-app"
     );
-    assert.match(prompt, /muse-go/);
+    assert.match(prompt, /demo-app/);
     assert.match(prompt, /\{project\}-\{task\}/);
   });
 });
