@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -504,5 +504,85 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
       });
       assert.match(out, /星河游记/);
     }
+  });
+
+  it("uses scratch --from-file handoff on Antigravity and cleans up the temp file", async () => {
+    const artifactDir = path.join(tmp, "agy-artifact");
+    const sid = "conv-from-file-1";
+    const reply = await handleHook("antigravity", {
+      conversationId: sid,
+      lastUserInput: "星河修复改名通道",
+      invocationNum: 0,
+      initialNumSteps: 0,
+      artifactDirectoryPath: artifactDir,
+    });
+    const ctx = reply.injectSteps[0].systemMessage.systemMessage;
+    assert.match(ctx, /write_file/);
+    assert.match(ctx, /--from-file/);
+    const reqMatch = ctx.match(/--request ([0-9a-f]{24})/);
+    assert.ok(reqMatch);
+    const request = reqMatch[1];
+
+    const titleFile = path.join(artifactDir, "scratch", `asn-title-${request}.txt`);
+    fs.mkdirSync(path.dirname(titleFile), { recursive: true });
+    fs.writeFileSync(titleFile, "星河游记-文件传参改名\n", "utf8");
+
+    // Reject mismatched filename
+    const badFile = path.join(artifactDir, "scratch", "other.txt");
+    fs.writeFileSync(badFile, "非法路径\n", "utf8");
+    assert.throws(() =>
+      execFileSync(
+        process.execPath,
+        [path.join(ROOT, "hook.mjs"), "rename", "antigravity", "--from-file", badFile, "--sid", sid, "--request", request],
+        {
+          env: { ...process.env, ASN_HOME: tmp, ANTIGRAVITY_LS_ADDRESS: "", ANTIGRAVITY_CSRF_TOKEN: "" },
+          encoding: "utf8",
+        }
+      )
+    );
+
+    const out = execFileSync(
+      process.execPath,
+      [path.join(ROOT, "hook.mjs"), "rename", "antigravity", "--from-file", titleFile, "--sid", sid, "--request", request],
+      {
+        env: { ...process.env, ASN_HOME: tmp, ANTIGRAVITY_LS_ADDRESS: "", ANTIGRAVITY_CSRF_TOKEN: "" },
+        encoding: "utf8",
+      }
+    );
+    const parsed = JSON.parse(out.trim());
+    assert.equal(parsed.status, "suggested");
+    assert.equal(parsed.suggestion, "星河游记-文件传参改名");
+    assert.equal(fs.existsSync(titleFile), false);
+  });
+
+  it("reads first non-empty line in rename --stdin on non-TTY pipes without waiting for EOF", async () => {
+    const child = spawn(
+      process.execPath,
+      [path.join(ROOT, "hook.mjs"), "rename", "antigravity", "--stdin", "--sid", "conv-pipe-no-eof"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ASN_HOME: tmp, ANTIGRAVITY_LS_ADDRESS: "", ANTIGRAVITY_CSRF_TOKEN: "" },
+      }
+    );
+    let stdout = "";
+    child.stdout.on("data", (d) => {
+      stdout += d.toString("utf8");
+    });
+    // Intentionally omit child.stdin.end() to verify non-TTY line-based exit
+    child.stdin.write("\n星河游记-无EOF管道\n");
+    const exitCode = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("rename --stdin hung waiting for EOF on non-TTY pipe"));
+      }, 4000);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+    assert.equal(exitCode, 0);
+    const parsed = JSON.parse(stdout.trim());
+    assert.equal(parsed.status, "suggested");
+    assert.equal(parsed.suggestion, "星河游记-无EOF管道");
   });
 });

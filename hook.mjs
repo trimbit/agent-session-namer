@@ -40,6 +40,7 @@ const THIS_FILE = fileURLToPath(import.meta.url);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AGY_ID_RE = /^[A-Za-z0-9._-]{4,128}$/;
 const MAX_RECENT_ACTIVITY = 10;
+const TITLE_FILE_RE = /^asn-title-([0-9a-f]{24})\.txt$/i;
 const ACTIVITY_STATUSES = new Set(["applied", "suggested", "requested", "changed"]);
 
 function sleep(ms) {
@@ -168,7 +169,16 @@ function shellQuote(value) {
   return process.platform === "win32" ? '"' + value + '"' : "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
-export function buildHostResponse(app, c, prompt, cwd, sid, scriptPath = THIS_FILE, request = "") {
+export function buildHostResponse(
+  app,
+  c,
+  prompt,
+  cwd,
+  sid,
+  scriptPath = THIS_FILE,
+  request = "",
+  titleFile = ""
+) {
   const alias = projectHint(c, prompt, cwd) || null;
   const rules = {
     style: c.style,
@@ -181,13 +191,20 @@ export function buildHostResponse(app, c, prompt, cwd, sid, scriptPath = THIS_FI
   };
 
   const script = shellQuote(scriptPath);
+  const quotedTitleFile = titleFile ? shellQuote(titleFile) : null;
+  const useFileHandoff = app === "antigravity" && Boolean(script && quotedTitleFile && request);
   const native = ["codex", "antigravity"].includes(app) && script;
+  const fileRenameCmd = useFileHandoff
+    ? `node ${script} rename ${app} --from-file ${quotedTitleFile} --sid ${sanitizeSid(app, sid)} --request ${request}`
+    : "";
   const renameCmd = native
     ? `node ${script} rename ${app} --stdin --sid ${sanitizeSid(app, sid)}${request ? " --request " + request : ""}`
     : "";
-  const renameInstruction = native
-    ? `执行一次以下固定命令，启动后通过工具独立的标准输入传入一行纯文本标题并换行 ${renameCmd} 。禁止将标题或用户输入拼入命令、管道或脚本。遵守沙箱权限，无法独立传入标准输入时仅给建议。`
-    : "有宿主专用改名工具且确认不会覆盖手动标题时可用于当前会话，否则仅在普通答复末尾附建议标题。禁止用命令、数据库或其他模型改名。";
+  const renameInstruction = useFileHandoff
+    ? `先用 write_file 工具（覆盖写入）将一行纯文本标题写入 ${titleFile}（只写标题本身），再同步执行一次以下固定命令完成改名并自动清理临时文件：${fileRenameCmd} 。禁止将标题或用户输入拼入命令、管道或脚本。`
+    : native
+      ? `执行一次以下固定命令，启动后通过工具独立的标准输入传入一行纯文本标题并换行 ${renameCmd} 。禁止将标题或用户输入拼入命令、管道或脚本。遵守沙箱权限，无法独立传入标准输入时仅给建议。`
+      : "有宿主专用改名工具且确认不会覆盖手动标题时可用于当前会话，否则仅在普通答复末尾附建议标题。禁止用命令、数据库或其他模型改名。";
   const parts = [
     "会话标题插件：请使用当前对话模型，依据用户首个明确任务拟一个标题。",
     "项目名优先采用用户指定名称，其次采用匹配的 project_alias，无法识别时用通用；按 template 替换 {project}、{task}、{app}，limit 为任务摘要字符上限，省略敏感资料与随机目录名。",
@@ -581,8 +598,24 @@ export async function handleHook(app, event, deps = {}) {
     if (c.engine === "host") {
       if (isGreeting(prompt) || isSensitive(prompt.slice(0, c.max_chars))) return {};
       const request = crypto.randomBytes(12).toString("hex");
-      const response = buildHostResponse(app, c, prompt, cwd, sid, deps.scriptPath || THIS_FILE, request);
+      const artifactDir =
+        typeof event.artifactDirectoryPath === "string" ? event.artifactDirectoryPath.trim() : "";
+      const titleFile =
+        app === "antigravity" && artifactDir
+          ? path.join(artifactDir, "scratch", `asn-title-${request}.txt`)
+          : "";
+      const response = buildHostResponse(
+        app,
+        c,
+        prompt,
+        cwd,
+        sid,
+        deps.scriptPath || THIS_FILE,
+        request,
+        titleFile
+      );
       const marker = { status: "requested", request };
+      if (titleFile) marker.titleFile = titleFile;
       if (prior?.title) marker.title = prior.title;
       if (turn) marker.turn = turn;
       writeAtomic(statePath, marker);
@@ -799,26 +832,73 @@ export async function runDoctor(deps = {}) {
   };
 }
 
-async function readTitle() {
-  if (!process.stdin.isTTY) return readStdinText();
-  const input = createInterface({ input: process.stdin, terminal: false });
-  const timeout = setTimeout(() => input.close(), 30000);
+function samePath(a, b) {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === "win32" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+function readAndConsumeTitleFile(app, sid, rawFilePath, request) {
+  if (typeof rawFilePath !== "string" || !rawFilePath.trim()) {
+    throw new Error("缺少标题文件路径");
+  }
+  const resolvedPath = path.resolve(rawFilePath.trim());
+  const base = path.basename(resolvedPath);
+  const match = TITLE_FILE_RE.exec(base);
+  if (!match) {
+    throw new Error("标题文件名不符合插件约定");
+  }
+  if (request && match[1].toLowerCase() !== String(request).toLowerCase()) {
+    throw new Error("标题文件与请求标识不匹配");
+  }
+  const statePath = statePathFor(app, sid);
+  const prior = readJsonIfExists(statePath);
+  if (prior?.titleFile && !samePath(resolvedPath, prior.titleFile)) {
+    throw new Error("标题文件路径与当前请求不匹配");
+  }
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error("标题文件不存在");
+  }
+  let rawText = "";
   try {
-    for await (const line of input) return line;
+    rawText = fs.readFileSync(resolvedPath, "utf8").replace(/^\uFEFF/, "");
+  } finally {
+    try {
+      fs.rmSync(resolvedPath, { force: true });
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  return rawText.split(/\r?\n/).find((line) => line.trim()) || "";
+}
+
+async function readTitle() {
+  const input = createInterface({ input: process.stdin, terminal: false });
+  const timeout = setTimeout(() => {
+    input.close();
+    process.stdin.pause();
+  }, 30000);
+  try {
+    for await (const line of input) {
+      if (line.trim()) return line;
+    }
     return "";
   } finally {
     clearTimeout(timeout);
     input.close();
+    process.stdin.pause();
+    if (typeof process.stdin.unref === "function") process.stdin.unref();
   }
 }
 
 async function runRenameCli(argv) {
   const app = argv[0];
-  const title = argv[1] === "--stdin" ? await readTitle() : argv[1];
+  const isFromFile = argv[1] === "--from-file";
+  const filePath = isFromFile ? argv[2] : null;
   let request;
   let sid = null;
   let force = false;
-  for (let i = 2; i < argv.length; i++) {
+  for (let i = isFromFile ? 3 : 2; i < argv.length; i++) {
     if (argv[i] === "--sid" && argv[i + 1]) {
       sid = argv[++i];
     } else if (argv[i] === "--request") {
@@ -836,6 +916,11 @@ async function runRenameCli(argv) {
           ? process.env.OPENCODE_SESSION_ID
           : process.env.CODEX_THREAD_ID;
   }
+  const title = isFromFile
+    ? readAndConsumeTitleFile(app, sanitizeSid(app, sid), filePath, request)
+    : argv[1] === "--stdin"
+      ? await readTitle()
+      : argv[1];
   const c = effective(loadConfig(), app);
   const outcome = await applyRename(app, sid, title, {
     protect: c.protect,
