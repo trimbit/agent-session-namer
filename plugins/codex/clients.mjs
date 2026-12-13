@@ -525,21 +525,18 @@ export function parseOpencodeNdjson(output) {
 
 export async function runOpencodeRun(c, instructions, payload) {
   const exe = findOpencode();
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-opencode-"));
-  try {
-    const { stdout } = await runCommand(
-      exe,
-      ["run", "--archived", "--format", "json", "--model", c.model, `${instructions}\n${payload}`],
-      {
-        cwd: tmp,
-        timeoutMs: 48_000,
-        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
-      }
-    );
-    return parseOpencodeNdjson(stdout);
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
+  const dir = dataDir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const { stdout } = await runCommand(
+    exe,
+    ["run", "--archived", "--format", "json", "--model", c.model, `${instructions}\n${payload}`],
+    {
+      cwd: dir,
+      timeoutMs: 48_000,
+      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+    }
+  );
+  return parseOpencodeNdjson(stdout);
 }
 
 export async function runClientGenerator(app, c, instructions, payload) {
@@ -594,21 +591,18 @@ export async function listModels(app) {
     source = "Antigravity · agy models";
   } else if (app === "opencode") {
     const exe = findOpencode();
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "namer-opencode-"));
-    try {
-      const { stdout } = await runCommand(exe, ["models"], {
-        cwd: tmp,
-        timeoutMs: 15_000,
-        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
-      });
-      for (const rawLine of stdout.split(/\r?\n/)) {
-        const id = rawLine.trim();
-        if (!id || id.includes(" ")) continue;
-        const shortName = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
-        addModelRow(rows, id, shortName);
-      }
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+    const dir = dataDir();
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const { stdout } = await runCommand(exe, ["models"], {
+      cwd: dir,
+      timeoutMs: 15_000,
+      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+    });
+    for (const rawLine of stdout.split(/\r?\n/)) {
+      const id = rawLine.trim();
+      if (!id || id.includes(" ")) continue;
+      const shortName = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+      addModelRow(rows, id, shortName);
     }
     source = "OpenCode · opencode models";
   } else {
