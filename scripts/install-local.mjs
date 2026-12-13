@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -119,26 +120,13 @@ function installCodex({ exe, runCliFn, dryRun }) {
     return runCliFn(exe, args);
   };
 
-  // Best-effort remove before refreshing marketplace/cache (ignore not-found).
-  const rmOld = exec(["plugin", "remove", CODEX_SELECTOR]);
-
-  let existingRoot = null;
-  if (!dryRun) {
-    existingRoot = parseCodexMarketplaceRoot(runCliFn(exe, ["plugin", "marketplace", "list"]));
-  }
-
+  const existingRoot = dryRun ? null
+    : parseCodexMarketplaceRoot(runCliFn(exe, ["plugin", "marketplace", "list"]));
   if (existingRoot && !samePath(existingRoot, ROOT)) {
-    const rmMp = exec(["plugin", "marketplace", "remove", MARKETPLACE_NAME]);
-    if (!rmMp.ok) {
-      return {
-        status: "failed",
-        path: exe,
-        commands,
-        error: `codex plugin marketplace remove 失败: ${summarizeFailure(rmMp)}`,
-      };
-    }
-    existingRoot = null;
+    return { status: "failed", path: exe, commands,
+      error: "已有同名市场指向其他来源，已保留。请先在 Codex 中确认市场来源。" };
   }
+  const rmOld = existingRoot && exec(["plugin", "remove", CODEX_SELECTOR]);
 
   if (!existingRoot) {
     const addMp = exec(["plugin", "marketplace", "add", ROOT]);
@@ -163,7 +151,7 @@ function installCodex({ exe, runCliFn, dryRun }) {
   }
 
   return {
-    status: rmOld.ok && !dryRun ? "refreshed" : "installed",
+    status: rmOld?.ok && !dryRun ? "refreshed" : "installed",
     path: exe,
     commands,
   };
@@ -182,20 +170,47 @@ function installOpencode({ exe, dryRun, homeDir = os.homedir() }) {
 
   if (!dryRun) {
     try {
-      fs.mkdirSync(pluginsDir, { recursive: true });
-      fs.mkdirSync(skillsDir, { recursive: true });
-      fs.rmSync(legacyMjs, { force: true });
-      fs.copyFileSync(path.join(OPENCODE_PLUGIN_DIR, `${PLUGIN_NAME}.js`), entryDest);
-      fs.rmSync(libDest, { recursive: true, force: true });
-      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, PLUGIN_NAME), libDest, { recursive: true });
-      fs.rmSync(titleSkillDest, { recursive: true, force: true });
-      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, "skills", "session-title"), titleSkillDest, {
-        recursive: true,
-      });
-      fs.rmSync(settingsSkillDest, { recursive: true, force: true });
-      fs.cpSync(path.join(OPENCODE_PLUGIN_DIR, "skills", "session-settings"), settingsSkillDest, {
-        recursive: true,
-      });
+      // Preflight every destination before writing. Only replace our own unmodified files.
+      const marker = path.join(libDest, ".installed.json");
+      const digest = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+      function checkPath(file) {
+        for (let cur = file; cur !== homeDir && cur !== path.dirname(cur); cur = path.dirname(cur)) {
+          if (fs.lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink()) {
+            throw new Error(`拒绝写入链接 ${cur}`);
+          }
+        }
+      }
+      checkPath(marker);
+      if (fs.existsSync(marker) && fs.statSync(marker).nlink !== 1) throw new Error("安装记录存在多个硬链接");
+      if (fs.existsSync(legacyMjs)) throw new Error("检测到旧版 .mjs 入口，请先备份并移出插件目录");
+      const previous = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, "utf8")) : {};
+      const next = {};
+      const copies = [];
+      function plan(src, dest) {
+        checkPath(dest);
+        const key = path.relative(cfgDir, dest);
+        if (fs.statSync(src).isDirectory()) {
+          if (fs.existsSync(dest) && !Object.keys(previous).some(k => k.startsWith(key + path.sep))) {
+            throw new Error(`已有同名目录，已保留 ${dest}`);
+          }
+          for (const item of fs.readdirSync(src)) plan(path.join(src, item), path.join(dest, item));
+          return;
+        }
+        if (fs.existsSync(dest) && (fs.statSync(dest).nlink !== 1 || previous[key] !== digest(dest))) {
+          throw new Error(`已有同名文件或本地修改，已保留 ${dest}`);
+        }
+        next[key] = digest(src);
+        copies.push([src, dest]);
+      }
+      plan(path.join(OPENCODE_PLUGIN_DIR, PLUGIN_NAME), libDest);
+      plan(path.join(OPENCODE_PLUGIN_DIR, "skills/session-title"), titleSkillDest);
+      plan(path.join(OPENCODE_PLUGIN_DIR, "skills/session-settings"), settingsSkillDest);
+      plan(path.join(OPENCODE_PLUGIN_DIR, PLUGIN_NAME + ".js"), entryDest);
+      for (const [src, dest] of copies) {
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(src, dest);
+      }
+      fs.writeFileSync(marker, JSON.stringify(next));
     } catch (err) {
       return {
         status: "failed",

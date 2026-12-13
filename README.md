@@ -1,104 +1,59 @@
-# Agent Session Namer · 会话命名插件（v3.1 · Node.js）
+# Agent Session Namer · 会话命名助手
 
-面向 **Codex**、**Antigravity** 与 **OpenCode** 的零依赖会话自动命名插件，原生适配 **macOS** 与 **Windows**。默认跟随当前对话模型（`host`），支持一键读取三端本机可用模型并切换为后台轻量模型静默改侧栏标题。
+为 Codex、Antigravity、OpenCode、MiniMax、WorkBuddy 和 ZCode 生成会话标题。3.2 采用 Node.js 20+，没有第三方运行时依赖。MiniMax 桌面版和 CLI 分别打包，共用一套命名偏好。
 
-- **零第三方依赖**：纯 Node.js（ESM `.mjs`，要求 Node 20+），无 `node_modules`、无常驻守护进程、不改客户端数据库。
-- **三端真改侧栏**：
-  - **Antigravity**：通过本机 `ConversationService`（`GetConversation` / `UpdateConversation`）读写当前会话 `annotations.title`，自动跳过子代理会话并保护手动标题。
-  - **Codex**：通过 `codex app-server` JSON-RPC（`thread/read` / `thread/name/set`）读写当前会话标题，支持自定义 `model_providers`（含 `http_headers` / `experimental_bearer_token` 隔离传递）。
-  - **OpenCode**：提供 OpenCode v2 原生插件（`setup(ctx)`，兼容 v1 兜底）；默认 `host` 模式直接接管 `ctx.session.hook("title")` 系统提示词（**零额外请求、零对话上下文污染、原生直改侧栏**）；独立引擎模式走 `ctx.session.hook("prompt")` 后台调 `ctx.session.update()` 静默改名。
-- **智能项目识别**：自动向上探测 `.git` 仓库根目录名（同时支持普通 `.git` 目录与 Git Worktree 的 `.git` 文件 `gitdir:` 解析），在子目录或 worktree 中也能准确提取项目名。
-- **默认零额外调用**：`host` 模式不产生额外请求费用（OpenCode 走原生 `title` 钩子；Antigravity / Codex 由 Hook 注入安全 `rename` 命令，沙箱受限时自动回退为建议标题）。
-
-## 命名引擎
-
-| 引擎 | 说明 | 是否额外计费 | 侧栏改名方式 |
-| --- | --- | --- | --- |
-| `host`（默认） | 跟随当前对话模型 / 原生标题钩子 | 否 | OpenCode 原生 `title` 钩子直改；Antigravity/Codex 执行内置 `hook.mjs rename`（受限时附建议标题） |
-| `client` | 指定本端轻量模型（`codex exec --ephemeral` / `agy --print` / `opencode run --archived`） | 是 | 后台异步静默更新侧栏，不污染主对话上下文 |
-| `api` | 自定义 OpenAI 兼容 `/chat/completions`（HTTPS 或本机 HTTP） | 视接口 | 后台异步静默更新侧栏 |
-| `local` | 纯离线规则按别名与首句截取，不联网 | 否 | 后台异步静默更新侧栏 |
+默认跟随宿主的会话模型或原生标题流程。例如任务是「《星河游记》修复地图缩放」，模板 `{project}-{task}` 可生成「星河游记-修复地图缩放」。插件不更换聊天模型，不写入客户端数据库，不要求项目添加 `AGENTS.md`。
 
 ## 安装
 
-需要 `PATH` 中可用的 **Node.js 20+**。插件名为 `agent-session-namer`，Codex 市场名为 `session-namer`。
+先确保客户端能从 PATH 启动 `node`。仓库已包含构建好的插件。按下表选择一端，安装后在宿主中检查启用状态和 Hook 权限。
 
-### 一键本地构建并安装（推荐源码开发/更新）
+| 客户端 | 安装入口 | 标题去向 |
+| --- | --- | --- |
+| Codex | [插件市场](.agents/plugins/marketplace.json) 或 `npm run install:local -- --only codex` | 通过 app-server 读写当前线程。跟随模式需要宿主允许执行命令并独立传入标题 |
+| Antigravity | [插件目录](plugins/antigravity) 或 `npm run install:local -- --only antigravity` | 本地 ConversationService 可用时写回，否则给出建议 |
+| OpenCode | `npm run install:local -- --only opencode`，重启客户端 | v2 用原生 title / prompt 钩子。1.x 通过插件 SDK 读取和更新会话，跟随模式仅在宿主提供匹配的标题提示时生效 |
+| MiniMax 桌面 | [桌面市场](.minimax-plugin/marketplace.json) 或 [桌面目录](plugins/agent-session-namer) | 提供标题建议 |
+| MiniMax CLI | [兼容市场](.claude-plugin/marketplace.json) 或 [CLI 目录](plugins/minimax-cli) | 需支持插件和 UserPromptSubmit 的版本，提供建议 |
+| WorkBuddy | [CodeBuddy 市场](.codebuddy-plugin/marketplace.json) 或 [插件目录](plugins/workbuddy) | 提供标题建议 |
+| ZCode | [ZCode 市场](.zcode-plugin/marketplace.json) 或 [插件目录](plugins/zcode) | 通过 additionalContext 提醒，独立生成的建议可在设置页最近记录中查看 |
 
-在仓库根目录执行一条命令即可完成构建并自动检测安装/刷新本机已有的 **Codex**、**Antigravity** 与 **OpenCode** 插件（支持 macOS 与 Windows，也可用 `--only opencode` 单独刷新）：
+后三端按各自的插件管理器导入市场或目录。宿主没有插件入口时，可从源码打开设置和试写，无法自动接收会话事件。
 
-```bash
-npm run install:local
-```
+Codex 也可以直接从 GitHub 安装。
 
-### Codex（macOS / Windows）
-
-```bash
+```sh
 codex plugin marketplace add wujiawei981174888-blip/agent-session-namer
 codex plugin add agent-session-namer@session-namer
 ```
 
-本地源码安装可在仓库根目录执行 `codex plugin marketplace add .` 后再执行第二行。安装后到 Codex 的 Hooks 设置审核并启用插件。移除命令：`codex plugin remove agent-session-namer@session-namer`。
+在 Codex 的 Hooks 中审核 `UserPromptSubmit`。更新后若出现变更提示，请重新审核。卸载使用 `codex plugin remove agent-session-namer@session-namer`。
 
-### Antigravity（macOS / Windows）
+源码目录下直接运行 `npm run install:local` 会尝试安装或刷新已检测到的 Codex、Antigravity 和 OpenCode。可加 `-- --dry-run` 预览目标。已有同名 Codex 市场指向其他来源时会停止该端安装。OpenCode 安装器先检查 `~/.config/opencode/plugins` 和 `skills` 中的目标。遇到无安装记录的同名目录、旧版 .mjs 入口、链接或已修改的受管文件时会保留原件并报告冲突。先核实并备份冲突项，避免直接覆盖。
 
-将 [plugins/antigravity](plugins/antigravity) 目录放入 Antigravity 插件发现路径（如 `~/.gemini/config/plugins/agent-session-namer/`）或在插件设置中导入该目录并启用。
+## 选择命名模型
 
-### OpenCode（macOS / Windows）
+在会话中要求「用 session-settings 打开会话命名设置」，也可在仓库根目录运行 `node panel.mjs`。只输出本机链接可加 `--link`。面板仅监听回环地址，请勿分享含访问令牌的链接。
 
-运行 `npm run install:local -- --only opencode`，或手动将 [plugins/opencode](plugins/opencode) 中的 `agent-session-namer.js` 与 `agent-session-namer/` 复制到 `~/.config/opencode/plugins/`、将 `skills/session-{title,settings}` 复制到 `~/.config/opencode/skills/`，然后执行 `opencode reload` 使后台服务立即生效。
+1. 选中某个客户端，点击 **读取可选模型**。在 **全局默认** 页点击 **读取六端模型** 可一次查询六端。打开、切换、刷新和保存均不会主动查询名单，也没有模型轮询。
+2. 选择 **跟随当前会话模型** 或一个明确的命名模型。全局页里的每个下拉框也只改变对应客户端。没有读到原模型时仍保留已保存的值。可在独立设置中手填客户端认可的模型 ID。
+3. 启用 **独立设置** 调整模板、语言、长度、风格、附加提示词、频率与手改保护。项目别名全局共用，可把仓库名或关键词映射为正式名称。模板必须含一个 `{task}`，可加入 `{project}` 和 `{app}`。
+4. 保存后下次触发生效。自动预览使用本地示例或离线规则。主动点击在线试写会发送示例并可能消耗额度。最后一个页面断开后，服务约 8 至 9 秒退出，刷新和其他活动标签页会保留连接。
 
-> 若从桌面图标启动客户端时系统 `PATH` 未包含 Homebrew `node`，请在系统环境或客户端设置中确保 `node` 可被发现。
+| 引擎 | 行为 |
+| --- | --- |
+| `host` | 让宿主拟题。Codex、Antigravity 的固定改名命令从独立标准输入读取标题。工具不支持时仅建议，不把标题拼入 shell 命令。OpenCode 的原生标题模型及时机由宿主决定 |
+| `client` | 单独使用所选客户端模型。Codex 用临时 exec，Antigravity 用 print，OpenCode 用 run。1.x 不传不支持的 archived 参数，可能留下命名会话 |
+| `api` | 通过 OpenAI 兼容的 Chat Completions 生成，使用 HTTPS 或环回 HTTP。配置中只写密钥环境变量名 |
+| `local` | 按首句、项目名和别名离线生成，无模型调用 |
 
-## 环境诊断
+MiniMax 合并 CLI 提供商和桌面配置中的模型，独立调用需要 mcode exec 支持对应模型。WorkBuddy 读取内置 CLI 的支持项，独立调用 print。ZCode 读取本地提供商和套餐目录，调用 workspace/generateText 并核对返回的模型。OpenCode 优先查询 models，失败时仅尝试读取本机 opencode.json 显式配置的模型。能列出模型不代表有推理权限。
 
-随时运行零密钥诊断命令检查配置有效性、客户端 CLI（`codex` / `agy`）、双端插件安装状态及最近 Hook 异常：
+## 保护、迁移与排查
 
-```bash
-npm run doctor
-# 或直接运行：
-node hook.mjs doctor
-```
+- 默认 `once` 仅处理首次明确任务。`dynamic` 按宿主事件重复拟题。插件记录最近成功写入的标题，在生成期间复查侧栏。启用 `protect` 后发现手动修改会停手。首次写入前缺少比较基准，宿主自行改名也不受插件锁控制。
+- 独立模型和 API 会发送截断后的当前任务及项目线索，可能产生费用。不要在任务或自定义提示词中放入密钥。状态目录包含标题、诊断和配置备份，分享日志前请核对隐私内容。
+- 配置默认位于 `~/.agent-session-namer-plugin/settings.json`，可用 `ASN_HOME` 隔离。参见 [配置示例](settings.example.json)。读取 2.x 文件时只在内存迁移。首次覆盖已有文件前保留 `settings.pre-upgrade.json`，面板另存 `settings.previous.json` 用于回滚。未知平台、独立字段与禁用项会保留。
+- `node hook.mjs doctor` 检查配置、客户端路径、部分安装位置和最近活动。诊断不发起推理。详情见 [Windows 回归与验收边界](TESTING.md)。
 
-输出为干净的 JSON 摘要，绝不包含 Token、API Key、请求头或对话内容。
-
-## 打开设置面板
-
-在已启用插件的对话中输入 **用 session-settings 打开会话命名设置**，或从源码目录直接启动：
-
-```bash
-node panel.mjs
-```
-
-- 仅绑定 `127.0.0.1` 随机端口，使用一次性 URL fragment 令牌并严格校验 `Host`、`Origin`、`X-ASN` 与 CSP；关闭页面后自动退出。
-- 仅在点击 **读取可选模型 / 读取三端模型** 时分别调用 `codex app-server (model/list)`、`agy models` 与 `opencode models`，绝不在打开或保存时静默拉取。
-- 每次保存自动备份上一版到 `settings.previous.json`，支持乐观锁冲突拦截与面板内一键 **回滚上一版**，并在各端页签展示最近 Hook 异常诊断。
-- 内置 **最近命名记录** 卡片：展示各端最近 10 条脱敏命名动态（时间、客户端、状态、引擎与标题，来自 `recent-<app>.json`），不保存任何原始 prompt 或敏感凭据。
-
-## 配置
-
-配置文件位于 `~/.agent-session-namer-plugin/settings.json`（可用环境变量 `ASN_HOME` 覆盖），示例见 [settings.example.json](settings.example.json)。从 2.x 升级时会自动将旧引擎名 `codex` / `native` 映射为 `client`，保留已有别名与偏好。
-
-- `template`：必须包含且仅包含一个 `{task}`，可选 `{project}`、`{app}`。
-- `frequency`：`once`（默认，首次明确任务命名一次）或 `dynamic`（每轮更新，检测到手动修改侧栏标题后自动停手）。
-- `protect`：默认 `true`，改名前比对插件上次写入的标题，防止覆盖用户手工改名。
-- `aliases`：仓库名/关键词到正式项目名的映射，全局共用；支持带连字符的项目名（如 `agent-session-namer`）。
-
-## 开发、测试与 CI
-
-修改根目录核心文件（`core.mjs`、`clients.mjs`、`hook.mjs`、`panel.mjs`、`panel.html`、`*-skill.md`）后运行：
-
-```bash
-npm run build         # 同步生成 plugins/codex、plugins/antigravity 与 plugins/opencode
-npm test              # 使用 Node 原生 node:test 跑全部单测与打包一致性检查
-npm run doctor        # 检查本机配置、客户端 CLI、插件安装状态与最近异常
-npm run install:local # 重新构建并一键安装/刷新本机三端插件
-```
-
-仓库配置了 GitHub Actions 双系统 CI（`.github/workflows/ci.yml`），在 `macos-latest` 与 `windows-latest` × Node 20 / 22 矩阵上自动执行 `node build.mjs`、校验 `plugins` 与 `.agents` 打包产物无漂移，并运行 `npm test`。
-
-详细验证记录见 [TESTING.md](TESTING.md)。
-
-## 许可证
-
-本项目采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。
+修改根目录源码后执行 `npm run build` 和 `npm test`。插件目录由 `build.mjs` 生成。项目采用 [GPL-3.0-only](LICENSE)。

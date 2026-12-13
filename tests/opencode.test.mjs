@@ -154,6 +154,66 @@ describe("OpenCode adapter, native plugin, rename & packaging", () => {
     assert.equal(updatedTitles.at(-1), "星河游记-重构本地状态管理");
   });
 
+  it("uses the v1 SDK for chat events and rechecks before even the first write", async () => {
+    saveConfig({ ...cloneDefaults(), engine: "local", frequency: "dynamic" });
+    let title = "Auto", reads = 0, writes = 0;
+    const hooks = await createOpenCodePlugin().server({ directory: tmp, client: { session: {
+      get: async ({ path }) => {
+        reads++;
+        if (path.id === "ses_race" && reads === 2) title = "手动";
+        return { data: { id: path.id, title } };
+      },
+      update: async ({ path, body }) => {
+        writes++;
+        title = body.title;
+        return { data: { id: path.id, title } };
+      },
+    } } });
+    const submit = async (sessionID, messageID) => {
+      await hooks["chat.message"]({ sessionID, messageID }, {
+        parts: [{ type: "text", text: "《星河游记》修复地图" }],
+      });
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    await submit("ses_race", "m1");
+    assert.equal(title, "手动");
+    assert.equal(writes, 0);
+    await submit("ses_main", "m2");
+    assert.equal(title, "星河游记-修复地图");
+    title = "用户改名";
+    await submit("ses_main", "m3");
+    assert.equal(title, "用户改名");
+    assert.equal(writes, 1);
+    saveConfig(cloneDefaults());
+    const output = { system: ["Check the title field of this file"] };
+    await hooks["experimental.chat.system.transform"]({}, output);
+    assert.equal(output.system[0], "Check the title field of this file");
+    output.system = ["You are a title generator"];
+    await hooks["experimental.chat.system.transform"]({}, output);
+    assert.match(output.system[0], /OpenCode 会话/);
+  });
+
+  it("refuses conflicting skills and modified installs without removing unrelated files", () => {
+    const install = homeDir => installLocal({
+      homeDir, buildFn: () => {}, targets: ["opencode"], findOpencodeFn: () => "opencode",
+    });
+    const folder = path.join(tmp, ".config/opencode/skills/session-title");
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "SKILL.md"), "custom");
+    assert.equal(install(tmp).ok, false);
+    assert.equal(fs.readFileSync(path.join(folder, "SKILL.md"), "utf8"), "custom");
+    assert.equal(fs.existsSync(path.join(tmp, ".config/opencode/plugins")), false);
+    const other = path.join(tmp, "other");
+    assert.equal(install(other).ok, true);
+    const dest = path.join(other, ".config/opencode/skills/session-title");
+    fs.writeFileSync(path.join(dest, "notes"), "keep");
+    assert.equal(install(other).results.opencode.status, "refreshed");
+    assert.equal(fs.readFileSync(path.join(dest, "notes"), "utf8"), "keep");
+    fs.writeFileSync(path.join(dest, "SKILL.md"), "edited");
+    assert.equal(install(other).ok, false);
+    assert.equal(fs.readFileSync(path.join(dest, "SKILL.md"), "utf8"), "edited");
+  });
+
   it("keeps plugins/opencode bundle in sync and installLocal installs into isolated homeDir", () => {
     const dir = path.join(ROOT, "plugins", "opencode");
     const lib = path.join(dir, "agent-session-namer");

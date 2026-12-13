@@ -102,9 +102,11 @@ export function createOpenCodePlugin() {
         try {
           if (process.env.ASN_GENERATING) return;
           const c = effective(loadConfig(), "opencode");
-          if (!c.enabled || c.disabled.includes("opencode")) return;
+          if (!c.enabled || c.disabled.includes("opencode") || c.engine !== "host") return;
 
           const sid = e?.sessionID || "";
+          // Never reclassify later title changes (including manual edits) as our own.
+          if (sid && fs.existsSync(statePathFor("opencode", sid))) return;
           const cached = sid ? PROMPT_CACHE.get(sid) : null;
           const promptText = cached?.prompt || extractTextFromEventMessages(e?.messages);
           const cwd = cached?.cwd || (sid ? await sessionDir(sid) : ctx.location?.directory || "");
@@ -118,7 +120,7 @@ export function createOpenCodePlugin() {
 
           if (sid && c.engine === "host") {
             const statePath = statePathFor("opencode", sid);
-            if (!fs.existsSync(statePath) || c.frequency === "dynamic") {
+            if (!fs.existsSync(statePath)) {
               writeAtomic(statePath, { status: "requested", turn: cached?.turn || undefined });
               recordActivity("opencode", {
                 status: "requested",
@@ -205,15 +207,47 @@ export function createOpenCodePlugin() {
     },
 
     // OpenCode v1 compatibility fallback (no-op on v2)
-    server: async () => ({
+    server: async ({ client, directory = "" } = {}) => ({
+      // OpenCode 1.x provides an in-process SDK, not an "api session.*" CLI.
+      "chat.message": async (input, output) => {
+        try {
+          if (process.env.ASN_GENERATING || !input?.sessionID) return;
+          const c = effective(loadConfig(), "opencode");
+          if (!c.enabled || c.disabled.includes("opencode")) return;
+          const prompt = (output?.parts || []).filter(p => p.type === "text" && !p.synthetic && !p.ignored)
+            .map(p => p.text).join("\n").trim();
+          if (!prompt || prompt.startsWith("/") || isSensitive(prompt.slice(0, c.max_chars))) return;
+          const sid = input.sessionID;
+          const turn = input.messageID || output?.message?.id;
+          rememberPrompt(sid, { prompt, cwd: directory, turn });
+          if (c.engine === "host") return;
+          if (!client?.session?.get || !client.session.update) throw new Error("缺少 OpenCode 会话接口");
+          const session = async (id, title) => {
+            const params = { path: { id }, query: { directory } };
+            const result = title === undefined
+              ? await client.session.get(params)
+              : await client.session.update({ ...params, body: { title } });
+            if (result?.error || !result?.data) throw new Error("OpenCode 会话接口调用失败");
+            return result.data;
+          };
+          handleHook("opencode", { session_id: sid, turn_id: turn, cwd: directory, prompt }, {
+            getOpencodeSession: session, updateOpencodeTitle: session,
+          }).catch(err => recordError("opencode", "v1_worker", err));
+        } catch (err) {
+          recordError("opencode", "v1_message", err);
+        }
+      },
       "experimental.chat.system.transform": async (_input, output) => {
         try {
           if (process.env.ASN_GENERATING || !Array.isArray(output?.system)) return;
           const joined = output.system.map((s) => (typeof s === "string" ? s : s?.text || "")).join("\n");
-          if (!/title/i.test(joined) || joined.length > 2000) return;
+          if (!/\b(title generator|generate (?:a |the )?(?:short |concise )?(?:session )?title)\b/i.test(joined)
+              || joined.length > 2000) return;
           const c = effective(loadConfig(), "opencode");
           if (!c.enabled || c.disabled.includes("opencode") || c.engine !== "host") return;
-          output.system.splice(0, output.system.length, buildOpenCodeTitleSystemPrompt(c));
+          const cached = PROMPT_CACHE.get(_input?.sessionID);
+          output.system.splice(0, output.system.length,
+            buildOpenCodeTitleSystemPrompt(c, cached?.prompt, cached?.cwd || directory));
         } catch (err) {
           recordError("opencode", "v1_transform", err);
         }

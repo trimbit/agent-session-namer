@@ -1,5 +1,5 @@
 /**
- * Generate directly installable plugin folders for Codex, Antigravity, and OpenCode.
+ * Generate directly installable plugin folders for all supported hosts.
  * Zero third-party dependencies (Node.js >= 20).
  */
 
@@ -117,8 +117,9 @@ function readRoot(name) {
 export function build() {
   const icon = makeBadgePng();
 
-  for (const app of ["codex", "antigravity", "opencode"]) {
-    const base = path.posix.join("plugins", app);
+  for (const target of ["codex", "antigravity", "opencode", "workbuddy", "zcode", "minimax", "minimax-cli"]) {
+    const app = target === "minimax-cli" ? "minimax" : target;
+    const base = path.posix.join("plugins", target === "minimax" ? NAME : target);
     const meta = {
       name: NAME,
       version: VERSION,
@@ -127,7 +128,9 @@ export function build() {
           ? "自动设置 Codex 会话标题（支持当前模型与后台静默改侧栏）"
           : app === "antigravity"
             ? "自动设置 Antigravity 会话标题（支持当前模型与后台静默改侧栏）"
-            : "自动设置 OpenCode 会话标题（原生 title 钩子与后台静默改侧栏）",
+            : app === "opencode"
+              ? "自动设置 OpenCode 会话标题（原生 title 钩子与后台静默改侧栏）"
+              : "按自定义规则生成会话标题建议",
     };
 
     put(
@@ -160,6 +163,34 @@ export function build() {
       put(`${base}/${file}`, readRoot(file));
     }
 
+    if (["workbuddy", "minimax", "zcode"].includes(app)) {
+      const variable = { minimax: "PLUGIN_ROOT", "minimax-cli": "CLAUDE_PLUGIN_ROOT",
+        workbuddy: "CODEBUDDY_PLUGIN_ROOT", zcode: "ZCODE_PLUGIN_ROOT" }[target];
+      const entry = "${" + variable + "}/hook.mjs";
+      const hook = app === "zcode"
+        ? { type: "process", command: "node", args: [entry, app], timeoutMs: 70000 }
+        : { type: "command", command: `node "${entry}" ${app}`, timeout: 70 };
+      const hooks = { UserPromptSubmit: [{ hooks: [hook] }] };
+      if (target !== "minimax-cli") put(`${base}/hooks/hooks.json`, { hooks });
+      if (target === "minimax") {
+        put(`${base}/icon.png`, icon);
+        put(`${base}/.minimax-plugin/plugin.json`, {
+          ...meta, schemaVersion: 1, hooks: ["hooks/hooks.json"], displayName: TITLE,
+          icon: "icon.png", author: NAME, category: "Productivity",
+          exampleQueries: ["给当前对话起个简洁标题"], apps: [], mcpServers: [],
+          skills: ["skills/session-title/SKILL.md", "skills/session-settings/SKILL.md"],
+        });
+        put(".minimax-plugin/marketplace.json", { schemaVersion: 1,
+          plugins: [{ name: NAME, path: base, deliveryTargets: ["desktop"] }] });
+      } else {
+        const kind = { minimax: "claude", workbuddy: "codebuddy", zcode: "zcode" }[app];
+        const dir = `.${kind}-plugin`;
+        put(`${base}/${dir}/plugin.json`, app === "minimax" ? { ...meta, hooks } : meta);
+        put(`${dir}/marketplace.json`, { name: MARKET, owner: { name: NAME },
+          plugins: [{ ...meta, source: "./" + base }] });
+      }
+      continue;
+    }
     if (app === "antigravity") {
       put(`${base}/plugin.json`, {
         ...meta,

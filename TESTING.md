@@ -1,34 +1,46 @@
-# 测试与验证记录（v3.1 · Node.js）
+# Agent Session Namer 3.2 · 回归记录
 
-## 自动化测试
+本次以 [trimbit 的 PR #1](https://github.com/wujiawei981174888-blip/agent-session-namer/pull/1) 的 `9851ed0` 为基础，在 Windows 11 x64 上用新构建和隔离目录复测。使用虚构任务和本地模拟模型，不以模型目录结果推断推理权限或实际计费。
 
-使用 Node.js 20+ 原生 `node:test` 运行 `npm test`（无需安装任何依赖）：
+## 可复现测试
 
-- `tests/core.test.mjs`：2.x→3.0 配置迁移、非法参数拦截、原子读写、寒暄/敏感词过滤、带连字符仓库名与通用子目录提取、`.git` 仓库根与 Git Worktree（`.git` 文件 `gitdir:`）项目名识别、`|` 分隔与 `-` 兼容解析、离线规则与本机回环 OpenAI API、Codex `config.toml` 自定义 provider（含 `http_headers`）解析，以及 `diagnoseClients()` 脱敏诊断。
-- `tests/hook_panel.test.mjs`：Codex / Antigravity `host` 模式注入（含内置 `rename` 命令且不泄露原始 prompt）、Antigravity `PreInvocation` 0-based `invocationNum` 门控与多轮去重、Antigravity `ConversationService` 改名/手改保护/子会话跳过、Codex RPC 改名/并发与手改保护、脱敏最近命名记录（`recent-<app>.json` 上限 10 条且不落盘原始 prompt）、Panel 安全头校验/乐观锁/回滚上一版/模型读取错误透传/`/load` 返回 `recentActivity`、`node hook.mjs doctor` 诊断 CLI（零密钥输出与坏配置降级）、以及 `plugins/codex` 与 `plugins/antigravity` 打包同步与真实子进程执行。
-- `tests/opencode.test.mjs`：`opencode run --format json` NDJSON 解析、OpenCode `applyRename` 手改保护与 `parentID` 子代理跳过、OpenCode v2 `setup(ctx)` 的 `title`/`prompt` 钩子与 `session.updated` 事件记录、以及 `plugins/opencode` 打包同步与隔离 `installLocal` 校验。
+从仓库根目录执行，无需安装 npm 依赖。
 
-## 双系统 CI（GitHub Actions）
+```sh
+npm run build
+npm test
+git diff --exit-code -- plugins .agents .claude-plugin .codebuddy-plugin .minimax-plugin .zcode-plugin
+```
 
-`.github/workflows/ci.yml` 在每次推送与 PR 时自动运行于 `macos-latest` 与 `windows-latest`（Node.js 20 & 22）：
-1. 执行 `node build.mjs` 重新生成打包产物；
-2. 校验 `git diff --exit-code plugins .agents` 确保打包同步无漂移；
-3. 执行 `npm test` 跑完所有跨平台单测。
+分别从 Git 暂存区按 Windows 自动换行配置检出到新的含中文路径目录。每个版本独立构建并通过对应 Node 运行 npm test。比较构建前后的 65 个包文件和市场文件。
 
-## 常用运维与验证命令
-
-- `npm run doctor`（`node hook.mjs doctor`）：一键输出脱敏 JSON 诊断摘要（配置有效性、双端 CLI 可达性、插件目录安装情况、最近错误与记录计数）。
-- `npm run install:local`（`node scripts/install-local.mjs`）：一键重新构建并在 macOS / Windows 上安装或刷新本机 Codex 与 Antigravity 插件。
-
-## 本机实测边界（macOS）
-
-| 能力 | 实测方式 | 结果 | 仍待实测 |
+| Windows Node.js | 通过 | 失败 / 跳过 | 构建差异 |
 | --- | --- | --- | --- |
-| `npm run build` & `npm test` | macOS Node.js v26.8.1 | 25/25 全部通过（含三端打包同步与跨平台校验） | Windows 实机回归 |
-| OpenCode `models`、`client` 模式 & v2 原生插件 | 本机 `opencode models`、`opencode run --archived --format json`（`opencode/deepseek-v4.1-flash-free`），以及隔离 `HOME` 下真实 `opencode v2.5.1` 自动加载 `agent-session-namer.js` | 返回 21 个模型；2.9s 真实生成 `agent-session-namer-适配OpenCode原生标题钩子`；隔离实机无错触发 `native_title_hook` | 交互式 OpenCode 侧栏最终标题 UI 走查 |
-| Codex `model/list` & `client` 模式 | 本机 `codex app-server` + `codex exec`（自定义 provider 含 `http_headers` 隔离 `CODEX_HOME` 与轻量模型） | 返回 10 个模型；2.9s 真实生成 `agent-session-namer-纯Node.js重构双端适配` | Codex 桌面端新会话自动触发 UI 验收 |
-| Antigravity `agy models` & `client` 模式 | 本机 `agy models` + `agy --print=...`（`gemini-4-hydrogen-low`） | 返回 20 个模型；5.6s 真实生成 `agent-session-namer-增加诊断命令与双端CI` | `PreInvocation` Hook 进程环境变量在桌面端是否继承本地 API |
-| Antigravity `PreInvocation` + `rename` | 本机实装插件触发 `PreInvocation` Hook 并执行 `hook.mjs rename antigravity` | 返回 `status: "applied"`，当前会话侧栏标题真实更新成功 | 桌面端多轮动态模式与手改保护 UI 走查 |
-| 本地热更新（`npm run install:local`） | 一键 `build` 并刷新 Antigravity + Codex + `agy plugin validate --strict` | 双端刷新成功，严格清单校验通过 | Windows 实机重装走查 |
-| Panel HTTP 服务 | 启动 `panel.mjs` 并请求 `/load`、`/models`、`/save`、`/restore` | 全部按预期响应（含 `recentActivity`）并正常退出 | 浏览器视觉走查（Windows/macOS） |
-| 诊断 CLI（`npm run doctor`） | 执行 `node hook.mjs doctor` | 输出脱敏 JSON 摘要，坏配置优雅返回 `ok: false` | Windows 实机路径走查 |
+| 20.20.2 | 31 | 0 / 0 | 0 |
+| 22.16.0 | 31 | 0 / 0 | 0 |
+| 22.24.0 | 31 | 0 / 0 | 0 |
+| 24.22.0 | 31 | 0 / 0 | 0 |
+
+测试使用 Node 自带的文件发现机制。Git 固定源码与产物的文本换行。OpenCode 安装器逐文件检查、复制并记录摘要，未再走 Windows Node 22.24.0 曾异常退出的递归 cpSync 路径。CI 配置覆盖 Windows 和 macOS 的 Node 20、22、24，具体运行状态以 GitHub Actions 为准。
+
+## 本轮 Windows 集成验证
+
+| 路径 | 实测结果 | 边界 |
+| --- | --- | --- |
+| Codex 0.174.0-alpha.17 | 在临时 CODEX_HOME 安装并审核 Hook，真实 exec 自动触发。app-server 回读离线标题「星河游记-验证自动改名」和独立模型标题「星河游记-优化地图缩放」 | 请求仅发往本地模拟 Responses 服务。未目视验收桌面侧栏 |
+| Codex 跨模式 | 独立引擎成功写入后用原生接口手改，切换 host + dynamic + protect，再经安装包 Hook 和标准输入执行改名，返回 changed，回读保留手动名 | 第二轮使用合成 Hook 事件，未要求线上模型自主调用工具 |
+| Antigravity | agy 在独立目录安装并列出插件。合成 PreInvocation 经本机模拟 ConversationService 读、复查和写入。后续步骤不重复调用，host 和独立引擎都保留手动名 | 未改动真实会话 |
+| OpenCode 1.19.6 | 本机 CLI 安装目录检查通过。真实 1.19.6 SDK 连接回环模拟会话服务，收到 GET、GET、PATCH。手改后下一轮仅 GET。v2 的 title、prompt 和事件订阅用测试替身验证 | 独立冷启动目录的 CLI run 和 session list 超时，未验证真实侧栏及 v2 宿主 |
+| MiniMax 桌面及 CLI、WorkBuddy、ZCode | 执行四个生成包，检查跟随模式注入和离线建议。临时 CLI 模拟提供商、模型 ID、标准输入及 ZCode 选模不一致拒绝逻辑 | 未验收真实宿主自动触发、在线推理或桌面展示 |
+| 面板 | 无头 Chromium 打开和刷新不请求模型。单端按钮只查询一端，全局按钮查询六端。配置保存、重载及回滚通过，手机宽度 390 像素未横向溢出 | 测试使用隔离设置。目录查询仅由按钮触发 |
+| 生命周期 | 关闭一个标签后另一个仍可用，刷新成功。关闭最后一个标签后 8.6 秒退出。模拟渲染进程崩溃后 8.7 秒退出。点击结束设置也正常退出 | 均为本轮观察值 |
+
+全局按钮在本机环境返回 Codex 11、Antigravity 20、OpenCode 13、MiniMax 3、WorkBuddy 12、ZCode 5 个候选。OpenCode 使用隔离配置。结果受版本、配置和账号影响，不代表每项均已发起推理。
+
+## 升级与保护验收
+
+- 迁移测试包括旧版 codex 和 native 路由、独立模型、附加提示词、未来平台、未识别字段及禁用项。模拟旧面板漏传字段，保存和回滚后检查原始字节备份及实际生效值。
+- 对同一会话发出连续请求，验证旧请求、并发改名和重复轮次不会重复覆盖。另测首次生成期间手改、后续手改及跨引擎切换。
+- 安装测试覆盖同名技能冲突、原文件已修改、保留目录中的无关文件与重复刷新。测试不要求使用日常配置，不访问付费模型。
+
+[3.1 的原始测试记录](https://github.com/wujiawei981174888-blip/agent-session-namer/blob/9851ed0ceb599b3305eca28a2d3905f755848bbf/TESTING.md) 可供对照。旧版 macOS 结果不作为本次 Windows 实测。

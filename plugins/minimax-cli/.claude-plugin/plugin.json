@@ -1,0 +1,18 @@
+{
+  "name": "agent-session-namer",
+  "version": "3.2.0",
+  "description": "按自定义规则生成会话标题建议",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hook.mjs\" minimax",
+            "timeout": 70
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "agent-session-namer",
+  "version": "3.2.0",
+  "description": "按自定义规则生成会话标题建议",
+  "schemaVersion": 1,
+  "hooks": [
+    "hooks/hooks.json"
+  ],
+  "displayName": "会话命名助手",
+  "icon": "icon.png",
+  "author": "agent-session-namer",
+  "category": "Productivity",
+  "exampleQueries": [
+    "给当前对话起个简洁标题"
+  ],
+  "apps": [],
+  "mcpServers": [],
+  "skills": [
+    "skills/session-title/SKILL.md",
+    "skills/session-settings/SKILL.md"
+  ]
+}

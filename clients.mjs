@@ -1,5 +1,5 @@
 /**
- * Cross-platform (macOS & Windows) adapters for Codex, Antigravity, and OpenCode.
+ * Cross-platform (macOS & Windows) adapters for the supported hosts.
  * Zero third-party dependencies. Discovery runs only on explicit request.
  */
 
@@ -171,6 +171,7 @@ function runCommand(cmd, args, { stdin = "", cwd, timeoutMs = 45_000, env = proc
       resolve({ stdout: stdout.trim(), stderr: stderr.trim() });
     });
 
+    child.stdin.on("error", () => {});
     if (stdin) child.stdin.write(stdin, "utf8");
     child.stdin.end();
   });
@@ -523,13 +524,20 @@ export function parseOpencodeNdjson(output) {
     .trim();
 }
 
+async function isOpenCodeV1(exe) {
+  const { stdout } = await runCommand(exe, ["--version"], {
+    timeoutMs: 5000, env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
+  });
+  return /^v?1\./.test(stdout);
+}
+
 export async function runOpencodeRun(c, instructions, payload) {
   const exe = findOpencode();
   const dir = dataDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { stdout } = await runCommand(
     exe,
-    ["run", "--archived", "--format", "json", "--model", c.model, `${instructions}\n${payload}`],
+    ["run", ...(await isOpenCodeV1(exe) ? [] : ["--archived"]), "--format", "json", "--model", c.model, `${instructions}\n${payload}`],
     {
       cwd: dir,
       timeoutMs: 48_000,
@@ -539,10 +547,202 @@ export async function runOpencodeRun(c, instructions, payload) {
   return parseOpencodeNdjson(stdout);
 }
 
+const suggestionApps = ["workbuddy", "minimax", "zcode"];
+
+function filesBelow(dir, depth, suffix) {
+  if (!depth) return isFile(path.join(dir, suffix)) ? [path.join(dir, suffix)] : [];
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter(d => d.isDirectory())
+    .flatMap(d => filesBelow(path.join(dir, d.name), depth - 1, suffix));
+}
+
+function newest(files) {
+  return files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+}
+
+function programs() {
+  return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData/Local"), "Programs");
+}
+
+function clientCommand(app) {
+  let script;
+  if (app === "workbuddy") {
+    script = newest(filesBelow(path.join(programs(), "WorkBuddyAI/versions"), 1,
+      "resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs"));
+  } else if (app === "minimax") {
+    const base = path.join(os.homedir(), ".minimax-code");
+    const current = path.join(base, "current");
+    const version = isFile(current) && fs.readFileSync(current, "utf8").trim();
+    if (version && /^[a-z0-9][\w.-]*$/i.test(version)) {
+      script = path.join(base, "releases", version, "node_modules/@minimax-ai/code/cli.js");
+    }
+  } else if (app === "zcode") {
+    script = path.join(programs(), "ZCode/resources/glm/zcode.cjs");
+  }
+  if (isFile(script)) return [process.execPath, script];
+  const bin = which({ workbuddy: "codebuddy", minimax: "mcode", zcode: "zcode" }[app]);
+  if (!bin || /\.(cmd|bat)$/i.test(bin)) throw new Error(`未找到可直接运行的 ${app} CLI`);
+  return [bin];
+}
+
+function readObject(file) {
+  return isFile(file) ? JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")) : {};
+}
+
+function zPaths() {
+  const home = path.join(os.homedir(), ".zcode/v2");
+  const builtin = newest(filesBelow(path.join(home, "runtime/provider"), 3, "zcode-builtin.json"))
+    || path.join(programs(), "ZCode/resources/config/provider/zcode-builtin.json");
+  return { home, builtin, personal: path.join(home, "provider_config.json") };
+}
+
+function zCatalog(rows) {
+  const { home, builtin, personal } = zPaths();
+  const cfg = readObject(path.join(home, "setting.json"));
+  const family = cfg.providerFamilyDomain;
+  const kind = cfg.providerFamilyConnectionSelections?.[family]?.kind;
+  for (const file of [builtin, personal]) {
+    const config = readObject(file).config;
+    const rules = config?.modelConfigRules;
+    for (const provider of config?.providerConfigRules?.providerRules || []) {
+      const id = provider.providerId;
+      if (!id || provider.config?.enabled === false) continue;
+      if (file === builtin && family && kind && id !== `account:${family}-${kind}`) continue;
+      const ids = new Set(provider.config?.builtinModelIds || []);
+      for (const key of ["builtinProviderModelRules", "providerModelRules", "manualProviderModelRules"]) {
+        for (const r of rules?.[key] || []) {
+          if (r.providerId !== id || !r.modelId) continue;
+          if (r.config?.enabled === false) ids.delete(r.modelId);
+          else ids.add(r.modelId);
+        }
+      }
+      for (const model of ids) addModelRow(rows, id + "/" + model, model);
+    }
+  }
+}
+
+function desktopCatalog(rows, official) {
+  const file = path.join(os.homedir(), ".minimax/config.yaml");
+  if (!isFile(file)) return;
+  let active, provider, models;
+  for (const line of fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    if (/^\S/.test(line)) {
+      active = line.trim() === "provider:";
+      provider = models = null;
+    }
+    if (!active) continue;
+    if (/^  \S/.test(line)) {
+      provider = /^  ([\w.-]+):\s*$/.exec(line)?.[1];
+      models = false;
+    }
+    if (/^    \S/.test(line)) models = line.trim() === "models:";
+    const id = /^      ['"]?([\w./:-]+?)['"]?:\s*$/.exec(line)?.[1];
+    if (provider && models && id) {
+      addModelRow(rows, (provider === "minimax" && official || provider) + "/" + id, id);
+    }
+  }
+}
+
+async function runSuggestionCli(app, args, stdin = "", timeoutMs = 15000) {
+  const [bin, ...base] = clientCommand(app);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "namer-"));
+  try {
+    const env = { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" };
+    return (await runCommand(bin, [...base, ...args], { stdin, cwd, env, timeoutMs })).stdout;
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+async function suggestionCatalog(app, rows) {
+  if (app === "zcode") {
+    zCatalog(rows);
+    return "ZCode · 本地套餐与模型目录";
+  }
+  if (app === "workbuddy") {
+    const help = await runSuggestionCli(app, ["--help"]);
+    const list = /--model <model>[^\n]*?supported:\s*\(([^)]*)\)/i.exec(help)?.[1];
+    for (const id of list?.split(",") || []) addModelRow(rows, id.trim());
+    return "WorkBuddy · 内置 CLI";
+  }
+  let official;
+  try {
+    const raw = await runSuggestionCli(app, ["provider", "list", "--json"]);
+    for (const p of JSON.parse(raw).providers || []) {
+      if (p.enabled === false || !p.providerId) continue;
+      if (p.active && ["minimax_oauth", "minimax_api"].includes(p.providerId)) official = p.providerId;
+      for (const m of p.models || []) {
+        const id = typeof m === "string" ? m : m.modelId || m.id;
+        if (id) addModelRow(rows, p.providerId + "/" + id, id);
+      }
+    }
+  } catch (err) {
+    desktopCatalog(rows);
+    if (!rows.size) throw err;
+    return "MiniMax · 仅桌面目录，独立调用需 CLI 支持";
+  }
+  desktopCatalog(rows, official);
+  return "MiniMax · CLI 提供商与桌面配置";
+}
+
+async function zGenerate(model, prompt) {
+  const split = model.indexOf("/");
+  if (split <= 0 || split === model.length - 1) throw new Error("请选择 ZCode 提供商/模型");
+  const providerId = model.slice(0, split), modelId = model.slice(split + 1);
+  const [bin, ...args] = clientCommand("zcode");
+  const { builtin, personal } = zPaths();
+  const env = { ...process.env, ASN_GENERATING: "1" };
+  if (isFile(builtin) && isFile(personal)) {
+    env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = builtin;
+    env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = personal;
+  }
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "namer-"));
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawn(bin, [...args, "app-server"], { cwd, env, windowsHide: true,
+        stdio: ["pipe", "pipe", "ignore"] });
+      const fail = () => reject(new Error("ZCode 未返回所选模型的标题，请检查 CLI 与模型权限。"));
+      let answer;
+      const timer = setTimeout(() => child.kill(), 48000);
+      child.on("error", fail);
+      child.stdin.on("error", () => child.kill());
+      child.on("close", () => {
+        clearTimeout(timer);
+        if (answer) resolve(answer);
+        else fail();
+      });
+      readline.createInterface({ input: child.stdout }).on("line", line => {
+        let msg;
+        try { msg = JSON.parse(line); } catch { return; }
+        if (msg.id !== 1) return;
+        const { selection, text } = msg.result || {};
+        if (selection?.modelId === modelId && selection.providerId === providerId && typeof text === "string") {
+          answer = text.trim();
+        }
+        child.stdin.end();
+        child.kill();
+      });
+      child.stdin.write(JSON.stringify({ id: 1, method: "workspace/generateText", params: {
+        workspace: { workspacePath: cwd, workspaceKey: cwd }, selection: { providerId, modelId },
+        prompt, querySource: "session-title", maxOutputTokens: 256,
+      } }) + "\n");
+    });
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 export async function runClientGenerator(app, c, instructions, payload) {
   if (app === "codex") return runCodexExec(c, instructions, payload);
   if (app === "antigravity") return runAgyPrint(c, instructions, payload);
   if (app === "opencode") return runOpencodeRun(c, instructions, payload);
+  if (app === "workbuddy") return runSuggestionCli(app, ["--print", "--model", c.model, "--tools", "",
+    "--no-session-persistence", "--strict-mcp-config", "--system-prompt", instructions], payload, 48000);
+  if (app === "minimax") return runSuggestionCli(app, ["exec", "--input", "-", "--model", c.model,
+    "--mode", "lightweight", "--max-steps", "1", "--system-prompt", instructions, "--timeout", "40s"], payload, 48000);
+  if (app === "zcode") return zGenerate(c.model, instructions + "\n" + payload);
   throw new Error("不支持的客户端");
 }
 
@@ -593,11 +793,27 @@ export async function listModels(app) {
     const exe = findOpencode();
     const dir = dataDir();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const { stdout } = await runCommand(exe, ["models"], {
-      cwd: dir,
-      timeoutMs: 15_000,
-      env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1" },
-    });
+    let stdout;
+    try {
+      ({ stdout } = await runCommand(exe, ["models"], {
+        cwd: dir,
+        timeoutMs: 15_000,
+        env: { ...process.env, ASN_GENERATING: "1", NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" },
+      }));
+    } catch (err) {
+      const folder = process.env.OPENCODE_CONFIG_DIR || path.join(
+        process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode");
+      const config = readObject(process.env.OPENCODE_CONFIG || path.join(folder, "opencode.json"));
+      for (const [provider, value] of Object.entries(config.provider || {})) {
+        if (config.disabled_providers?.includes(provider)) continue;
+        if (config.enabled_providers && !config.enabled_providers.includes(provider)) continue;
+        for (const [id, model] of Object.entries(value.models || {})) {
+          addModelRow(rows, provider + "/" + id, model.name);
+        }
+      }
+      if (!rows.size) throw err;
+      return { models: [...rows.values()], source: "OpenCode · CLI 不可用，仅列本地配置" };
+    }
     for (const rawLine of stdout.split(/\r?\n/)) {
       const id = rawLine.trim();
       if (!id || id.includes(" ")) continue;
@@ -605,6 +821,8 @@ export async function listModels(app) {
       addModelRow(rows, id, shortName);
     }
     source = "OpenCode · opencode models";
+  } else if (suggestionApps.includes(app)) {
+    source = await suggestionCatalog(app, rows);
   } else {
     throw new Error("未知客户端");
   }
@@ -677,6 +895,7 @@ export async function updateAgyTitle(conversationId, title, env = process.env) {
 
 export async function getOpencodeSession(sessionID, { opencodeBin } = {}) {
   const exe = opencodeBin || findOpencode();
+  if (await isOpenCodeV1(exe)) throw new Error("OpenCode 1.x 请在客户端内通过插件的会话接口写回");
   const { stdout } = await runCommand(
     exe,
     ["api", "session.get", "--param", `sessionID=${sessionID}`],
@@ -691,6 +910,7 @@ export async function getOpencodeSession(sessionID, { opencodeBin } = {}) {
 
 export async function updateOpencodeTitle(sessionID, title, { opencodeBin } = {}) {
   const exe = opencodeBin || findOpencode();
+  if (await isOpenCodeV1(exe)) throw new Error("OpenCode 1.x 请在客户端内通过插件的会话接口写回");
   const { stdout } = await runCommand(
     exe,
     [
@@ -754,6 +974,10 @@ export function diagnoseClients({
   }
 
   return {
+    ...Object.fromEntries(suggestionApps.map(app => {
+      try { return [app, { ok: true, path: clientCommand(app).at(-1) }]; }
+      catch (err) { return [app, { ok: false, error: sanitizeDiagnosticError(err) }]; }
+    })),
     nodeVersion: process.version,
     platform: process.platform,
     codex,

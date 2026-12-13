@@ -38,6 +38,105 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  it("serializes rename, rejects stale replies and keeps protection across host/client switches", async () => {
+    const sid = "aaaaaaaa-2222-4333-8444-555555555555";
+    const event = turn_id => ({ session_id: sid, prompt: "星河更新地图", turn_id });
+    let name = "auto";
+    const deps = {
+      waitBackoffMs: [0],
+      withCodexRpc: fn => fn(async (method, params) => {
+        if (method === "thread/name/set") name = params.name;
+        return { thread: { name } };
+      }),
+      generate: async () => "星河-地图",
+    };
+    const config = { ...cloneDefaults(), frequency: "dynamic", protect: true };
+    const state = () => JSON.parse(fs.readFileSync(statePathFor("codex", sid), "utf8"));
+    saveConfig({ ...config, engine: "client", model: "gpt-6.2-sol" });
+    await handleHook("codex", event("a"), deps);
+    assert.equal(name, "星河-地图");
+    saveConfig(config);
+    await handleHook("codex", event("b"), deps);
+    const stale = state().request;
+    await handleHook("codex", event("c"), deps);
+    assert.equal(state().title, name);
+    assert.equal((await applyRename("codex", sid, "旧结果", { deps, request: stale })).reason, "stale_request");
+    const options = { deps, request: state().request };
+    const first = applyRename("codex", sid, "新结果", options);
+    assert.equal((await applyRename("codex", sid, "并发", options)).reason, "busy");
+    assert.equal((await first).status, "applied");
+    assert.equal(state().turn, "c");
+    name = "用户手改";
+    await handleHook("codex", event("d"), deps);
+    assert.equal(state().title, "新结果");
+    assert.equal((await applyRename("codex", sid, "覆盖", { deps, request: state().request })).status, "changed");
+    assert.equal((await applyRename("codex", sid, "覆盖", { deps })).status, "changed");
+    saveConfig({ ...config, engine: "local" });
+    await handleHook("codex", event("e"), deps);
+    assert.equal(name, "用户手改");
+    assert.equal(state().status, "changed");
+  });
+
+  it("preserves opaque data and the original bytes on panel save and restore", async () => {
+    const legacy = {
+      platforms: { future: "custom", codex: "codex", minimax: "native", workbuddy: "native" },
+      overrides: { future: { endpoint: "opaque" }, codex: { extra: "保留", unknown: 3, model: "gpt-6.2-sol" },
+        workbuddy: { model: "wb" }, minimax: { model: "test/mini" } },
+      disabled: ["zcode", "future"], future: { keep: true },
+    };
+    const raw = JSON.stringify(legacy) + "\r\n";
+    fs.writeFileSync(path.join(tmp, "settings.json"), raw);
+    const panel = createPanelServer();
+    const { origin, token } = await panel.start();
+    const post = async (name, body) => (await fetch(origin + "/" + name, {
+      method: "POST", headers: { Origin: origin, "X-ASN": token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })).json();
+    try {
+      const { settings, revision } = await post("load", {});
+      settings.limit = 15;
+      delete settings.platforms.future;
+      delete settings.overrides.future;
+      delete settings.overrides.codex.unknown;
+      settings.disabled = ["zcode"];
+      const saved = await post("save", { settings, revision });
+      assert.equal(loadConfig().limit, 15);
+      assert.equal(loadConfig().platforms.future, "custom");
+      assert.deepEqual(loadConfig().disabled, legacy.disabled);
+      assert.deepEqual(loadConfig().overrides, legacy.overrides);
+      const back = await post("restore", { revision: saved.revision });
+      assert.equal(back.settings.limit, 18);
+      assert.equal(back.settings.platforms.future, "custom");
+      assert.deepEqual(back.settings.disabled, legacy.disabled);
+      assert.deepEqual(loadConfig().overrides, legacy.overrides);
+      assert.deepEqual(loadConfig().future, legacy.future);
+      assert.equal(fs.readFileSync(path.join(tmp, "settings.pre-upgrade.json"), "utf8"), raw);
+    } finally { panel.close(); }
+  });
+
+  it("runs all four suggestion bundles in host and independent modes", () => {
+    for (const target of ["minimax-cli", "agent-session-namer", "workbuddy", "zcode"]) {
+      const app = target === "agent-session-namer" || target === "minimax-cli" ? "minimax" : target;
+      const dir = path.join(ROOT, "plugins", target);
+      for (const file of ["core.mjs", "clients.mjs", "hook.mjs"]) {
+        assert.deepEqual(fs.readFileSync(path.join(dir, file)), fs.readFileSync(path.join(ROOT, file)));
+      }
+      const run = engine => {
+        saveConfig({ ...cloneDefaults(), engine, overrides: { [app]: { extra: "独立提示" } } });
+        return JSON.parse(execFileSync(process.execPath, [path.join(dir, "hook.mjs"), app], {
+          input: JSON.stringify({ session_id: target + engine, prompt: "《星河游记》更新地图缩放" }),
+          encoding: "utf8", env: { ...process.env, ASN_GENERATING: "" },
+        }));
+      };
+      const text = run("host").hookSpecificOutput.additionalContext;
+      assert.match(text, /独立提示/);
+      assert.doesNotMatch(text, /hook\.mjs/);
+      const reply = run("local");
+      assert.match(reply.systemMessage || reply.hookSpecificOutput.additionalContext, /建议/);
+      assert.equal(readRecentActivity(app)[0].status, "suggested");
+    }
+  });
+
   it("host mode injects safe rename command without leaking raw prompt", async () => {
     const codexSid = "11111111-2222-4333-8444-555555555555";
     const codexReply = await handleHook("codex", {
@@ -49,8 +148,8 @@ describe("hooks, sidebar rename, panel security & build sync", () => {
     assert.match(codexCtx, /星河游记/);
     assert.match(codexCtx, /codex-only-rule/);
     assert.match(codexCtx, /rename codex/);
-    assert.match(codexCtx, /沙箱外/);
-    assert.match(codexCtx, /require_escalated/);
+    assert.match(codexCtx, /--stdin --sid/);
+    assert.doesNotMatch(codexCtx, /<标题>|require_escalated/);
     assert.match(codexCtx, new RegExp(codexSid));
     assert.doesNotMatch(codexCtx, /改进地图拖动功能/);
     // Second trigger skipped in `once` mode

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "name": "agent-session-namer",
+      "path": "plugins/agent-session-namer",
+      "deliveryTargets": [
+        "desktop"
+      ]
+    }
+  ]
+}

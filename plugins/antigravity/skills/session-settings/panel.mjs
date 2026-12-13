@@ -134,10 +134,10 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
   const started = Date.now();
   let last = started;
   let deadline = null;
-  let connectionId = 0;
+
   let previewBusy = false;
   const reading = new Set();
-  const sseStreams = new Set();
+  const sseStreams = new Map();
   let origin = "";
 
   const runGen =
@@ -172,46 +172,34 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
       const body = await readBody(req);
       last = Date.now();
 
+      const page = body.pageId || "default";
       if (req.url === "/close") {
-        deadline = last + 8_000;
+        sseStreams.get(page)?.end();
+        sseStreams.delete(page);
+        if (!sseStreams.size) deadline = last + 8_000;
         return sendJsonOrHtml(res, 200, {});
       }
-
       if (req.url === "/live") {
-        const myId = ++connectionId;
         deadline = null;
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-store",
         });
-        sseStreams.add(res);
+        sseStreams.get(page)?.end();
+        sseStreams.set(page, res);
+        res.flushHeaders();
         const tick = setInterval(() => {
-          if (myId !== connectionId || deadline) {
-            clearInterval(tick);
-            res.end();
-            return;
-          }
-          try {
-            res.write(": local\n\n");
-            last = Date.now();
-          } catch {
-            clearInterval(tick);
-          }
+          res.write(": local\\n\\n");
+          last = Date.now();
         }, 1000);
-        req.on("close", () => {
+        res.on("close", () => {
           clearInterval(tick);
-          sseStreams.delete(res);
-          if (myId === connectionId && !deadline) {
-            deadline = Date.now() + 4_000;
-          }
+          if (sseStreams.get(page) !== res) return;
+          sseStreams.delete(page);
+          if (!sseStreams.size) deadline = Date.now() + 8_000;
         });
         return;
       }
-
-      if (req.url === "/ping") {
-        return sendJsonOrHtml(res, 200, {});
-      }
-
       if (req.url === "/load") {
         return sendJsonOrHtml(res, 200, snapshot(host));
       }
@@ -274,6 +262,20 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
         if (fs.existsSync(E.settingsPath())) {
           E.writeAtomic(previousPath(), fs.readFileSync(E.settingsPath(), "utf8"));
         }
+        // Older panels and "reset defaults" may omit fields this version cannot edit.
+        for (const key of ["platforms", "overrides"]) {
+          for (const [app, value] of Object.entries(current[key])) {
+            if (!E.PLATFORMS.includes(app)) {
+              Object.defineProperty(c[key], app, { value, enumerable: true, configurable: true });
+            } else if (key === "overrides") {
+              const opaque = Object.entries(value).filter(([k]) => !E.SCOPED.includes(k));
+              if (opaque.length) c.overrides[app] = { ...c.overrides[app], ...Object.fromEntries(opaque) };
+            }
+          }
+        }
+        for (const app of current.disabled) {
+          if (!E.PLATFORMS.includes(app) && !c.disabled.includes(app)) c.disabled.push(app);
+        }
         E.saveConfig({ ...current, ...c });
         return sendJsonOrHtml(res, 200, snapshot(host));
       }
@@ -305,7 +307,7 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
 
   const watchdog = setInterval(() => {
     const now = Date.now();
-    if (now - last > 150_000 || now - started > 3_600_000 || (deadline && now > deadline)) {
+    if (!sseStreams.size && (now - last > 150_000 || (deadline && now > deadline))) {
       close();
     }
   }, 1000);
@@ -313,7 +315,7 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
 
   function close() {
     clearInterval(watchdog);
-    for (const s of sseStreams) {
+    for (const s of sseStreams.values()) {
       try {
         s.end();
       } catch {
@@ -322,6 +324,7 @@ export function createPanelServer({ host = HOST, listModels = C.listModels, gene
     }
     sseStreams.clear();
     server.close();
+    server.closeAllConnections();
   }
 
   return {

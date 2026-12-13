@@ -16,7 +16,7 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 @media(max-width:1030px){.layout{grid-template-columns:minmax(360px,1fr) 300px;gap:15px;padding-top:12px}nav{position:static;grid-column:1/-1;display:flex;align-items:center;gap:4px;overflow:auto}nav button{width:auto;gap:7px;margin:0}nav .eyebrow,nav .panelhint{display:none}}
 @media(max-width:740px){.layout{grid-template-columns:100%;padding-bottom:100px}.bar,.layout{width:93%}nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}nav button{justify-content:center;padding:7px 0;font-size:12px;gap:4px}nav .dot{margin:0}nav .mono{display:none}header .bar{height:58px}.brand{font-size:16px}.version{display:none}.card{padding:16px;margin-bottom:12px}.split{gap:10px}#previewBox{position:static;grid-row:3}.actions{position:fixed;bottom:0;left:0;width:100%;padding:9px 3%;box-shadow:0 -3px 12px #22382b08}.actions .row{gap:6px}.actions button{padding:9px 10px}.actions .statusline{margin:0;min-height:0}.mini{display:inline}input:not([type=checkbox]),select,textarea{font-size:16px}#template{font-size:15px}}
 </style></head><body>
-<header><div class="bar"><svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#b3f3d4"/><path d="M9 13H31M9 20H25M9 27H19" stroke="#124c42" stroke-width="3" stroke-linecap="round"/></svg><span class="brand">会话命名助手</span><span class="version" id="ver">3.0</span><span id="sync" class="sync right">本机设置</span></div></header>
+<header><div class="bar"><svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#b3f3d4"/><path d="M9 13H31M9 20H25M9 27H19" stroke="#124c42" stroke-width="3" stroke-linecap="round"/></svg><span class="brand">会话命名助手</span><span class="version" id="ver">3.2</span><span id="sync" class="sync right">本机设置</span></div></header>
 <div id="init">正在读取本机配置…</div>
 <div class="layout" id="ui" hidden>
 <nav id="nav" aria-label="选择配置范围"></nav>
@@ -32,7 +32,7 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 <section class="card stack" id="inheritBox"><div class="row between"><h2>独立设置</h2><label class="toggle"><span id="inheritHint">继承全局</span><input type="checkbox" id="custom"></label></div><div class="help" id="scopeHelp"></div></section>
 <div id="fields">
 <section class="card stack"><div class="row between"><h2>生成方式</h2><span class="badge" id="modeBadge"></span></div>
-<label>命名引擎<select id="engine"><option value="host">跟随当前会话模型</option><option value="client">客户端指定模型（后台静默改侧栏）</option><option value="api">兼容 API（后台静默改侧栏）</option><option value="local">离线规则（不联网）</option></select></label>
+<label>命名引擎<select id="engine"><option value="host">跟随当前会话模型</option><option value="client">客户端指定模型</option><option value="api">兼容 API</option><option value="local">离线规则（不联网）</option></select></label>
 <div class="split" id="modelFields"><label>模型标识<input id="model" placeholder="先点击上方“读取可选模型”或手动输入" autocomplete="off" maxlength="120"></label><label id="effortWrap">Codex 推理强度<select id="effort"><option value="low">Low · 低</option><option value="medium">Medium · 中</option><option value="high">High · 高</option></select></label></div>
 <div id="apiBox" class="stack"><div class="soft">API 地址与密钥变量全局共用。</div><label>API 根地址<input id="endpoint" placeholder="https://example.com/v1" autocomplete="off"></label><label>密钥环境变量名<input id="key_env" placeholder="ASN_API_KEY" autocomplete="off"></label><small>仅填写环境变量名，切勿把密钥写入配置。</small></div>
 <div class="soft" id="privacy"></div></section>
@@ -47,7 +47,7 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 </section>
 <section class="card stack"><h2>触发与保护</h2>
 <label>命名时机<select id="frequency"><option value="once">首次任务明确时命名一次</option><option value="dynamic">每轮按最新消息重新生成</option></select></label>
-<div id="dynamicHint" class="soft" hidden>每轮提交都会请求拟题；检测到你手动修改过侧栏标题后会自动停手。</div>
+<div id="dynamicHint" class="soft" hidden>按客户端支持的事件重新拟题。开启手改保护后，插件检测到手动改名会停止写回。</div>
 <div class="row between inline"><div><strong>保护手动标题</strong><small>改名前比对上次插件写入的标题，发现被你手动改过则跳过。</small></div><label class="toggle"><input id="protect" type="checkbox" aria-label="保护手动标题"></label></div>
 </section></div>
 <section class="card stack"><div class="row between"><h2>项目别名词典</h2><button id="add" type="button" class="text">＋ 新增别名</button></div><small>全局共用。左侧填仓库名或关键词，右侧填正式项目名。</small>
@@ -68,15 +68,16 @@ h1{font-size:24px;line-height:1.3;letter-spacing:-.5px}h2{font-size:16px;font-we
 const $=id=>document.getElementById(id);
 const token=location.hash.slice(1)||sessionStorage.getItem('asn-key');
 if(token){sessionStorage.setItem('asn-key',token);history.replaceState(null,'',location.pathname)}
-const apps={global:"全局默认",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"};
-const tags=['◎','CX','AG','OC'];
-const allClients=['codex','antigravity','opencode'];
+const apps={global:"全局默认",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode",minimax:"MiniMax",workbuddy:"WorkBuddy",zcode:"ZCode"};
+const tags=['◎','CX','AG','OC','MM','WB','ZC'];
+const allClients=Object.keys(apps).slice(1);
 let host='codex',selected='global',saved,draft,defaults,keys,revision,hasPrevious=false,recentErrors={},recentActivity={};
-let dirty=false,timer,sequence=0,closed=false,heartbeat,saving=false;
+const pageId=crypto.randomUUID();
+let dirty=false,timer,sequence=0,closed=false,saving=false;
 const clone=o=>JSON.parse(JSON.stringify(o));
 
 async function request(endpoint,data={}){
-  const r=await fetch('/'+endpoint,{method:'POST',headers:{'X-ASN':token||'','Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});
+  const r=await fetch('/'+endpoint,{method:'POST',headers:{'X-ASN':token||'','Content-Type':'application/json'},body:JSON.stringify({...data,pageId}),cache:'no-store'});
   const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j;
 }
 function say(t='',bad=false){$('note').textContent=t;$('note').className=bad?'error':''}
@@ -84,10 +85,11 @@ function ask(title,body,yes){
   $('askTitle').textContent=title;$('askBody').textContent=body;$('yes').textContent=yes;
   return new Promise(resolve=>{const d=$('dialog');d.returnValue='';d.onclose=()=>resolve(d.returnValue==='yes');$('no').onclick=()=>d.close();$('yes').onclick=()=>d.close('yes');d.showModal()});
 }
-function special(a){return a!=='global'&&(Object.hasOwn(draft.platforms,a)||Object.keys(draft.overrides[a]||{}).length>0)}
+function special(a){return a!=='global'&&(Object.hasOwn(draft.platforms,a)||Object.keys(draft.overrides[a]||{}).some(k=>keys.includes(k)))}
 function current(){
   const engine=draft.platforms[selected]||draft.engine;
-  return {...draft,...draft.overrides[selected],engine};
+  const values=Object.entries(draft.overrides[selected]||{}).filter(([k])=>keys.includes(k));
+  return {...draft,...Object.fromEntries(values),engine};
 }
 function nav(){
   $('nav').replaceChildren();
@@ -148,7 +150,7 @@ function renderChoices(){
   const clients=scopeClients(),busy=clients.filter(a=>loading.has(a)).length;
   const button=$('fetchModels');
   button.disabled=busy>0;
-  button.textContent=busy?'读取中…':selected==='global'?'读取三端模型':'读取可选模型';
+  button.textContent=busy?'读取中…':selected==='global'?'读取六端模型':'读取可选模型';
   const box=$('clientModels');box.replaceChildren();
   for(const a of clients){
     const result=catalogs.get(a),mode=clientMode(a),fixed=mode==='client';
@@ -174,7 +176,7 @@ function renderChoices(){
       box.append(info);
     }
   }
-  $('modelStatus').textContent='仅点击按钮时读取，不发送聊天内容。选择指定模型并保存后，命名将由后台静默更新侧栏，不改动聊天模型。';
+  $('modelStatus').textContent='仅点击按钮时读取，不发送聊天内容。选择指定模型并保存后，仅用于命名，不改动聊天模型。';
 }
 async function loadChoices(a){
   if(loading.has(a))return;
@@ -248,9 +250,9 @@ function configMode(){
   $('languageBox').hidden=mode==='local';
   $('extraBox').hidden=mode==='local';
   $('privacy').textContent=
-    mode==='host'?(selected==='opencode'?'由 OpenCode 原生 title 钩子按本规则直接生成并更新侧栏，零额外调用、不占主对话上下文。':'由当前对话模型顺手拟题，并通过插件内置安全命令写入侧栏（沙箱受限时附建议标题），无额外调用费用。'):
-    mode==='client'?'后台起一次无痕只读调用（Codex CLI / agy --print / opencode run --archived），直接静默更新侧栏标题，不占用主对话上下文。':
-    mode==='api'?'后台调用 OpenAI 兼容 Chat Completions 接口，并静默更新侧栏。仅支持 HTTPS 或本机 HTTP。':
+    mode==='host'?'由宿主会话或原生标题功能拟题。可用工具与权限由客户端决定。':
+    mode==='client'?'单独调用所选客户端模型，可能消耗额度。MiniMax 独立调用需要 CLI。':
+    mode==='api'?'调用兼容 Chat Completions 接口，仅支持 HTTPS 或本机 HTTP。':
     '完全离线按别名和首句截取，不联网。风格填“极简”会额外缩短摘要。';
   $('dynamicHint').hidden=c.frequency!=='dynamic';
   $('preview').textContent=mode==='host'?'生成试写指令':online?'用 '+(c.model||'所选模型')+' 试写':'试写当前规则';
@@ -264,7 +266,11 @@ function render(){
   $('heading').textContent=apps[selected];
   $('inheritBox').hidden=isGlobal;
   $('enabled').checked=isGlobal?draft.enabled:!draft.disabled.includes(selected);
-  $('description').textContent=isGlobal?'未独立配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+'支持 Codex、Antigravity 与 OpenCode 侧栏改名，并自带手动标题保护。';
+  $('description').textContent=isGlobal?'未独立配置的客户端跟随这里的设置。':(!draft.enabled?'全局自动命名已关闭。':'')+({
+    codex:'可通过 app-server 写回。跟随模式需允许执行插件并传入标题。',
+    antigravity:'本地会话接口可用时写回，否则提供建议。',
+    opencode:'跟随模式使用原生标题流程。独立模式需可读写会话的插件接口。'
+  }[selected]||'默认提供标题建议，不直接修改侧栏。');
   $('custom').checked=own;$('inheritHint').textContent=own?'已独立配置':'跟随全局';
   $('scopeHelp').textContent=own?'可单独调整该端引擎、模型与风格；关闭会清除独立覆盖值。':'当前继承全局默认设置；打开右侧开关可独立定制。';
   $('fields').hidden=!isGlobal&&!own;
@@ -338,10 +344,12 @@ function bind(){
   };
   $('custom').onchange=async()=>{
     if(!aliasesValid()){$('custom').checked=!$('custom').checked;return}
-    if($('custom').checked){draft.platforms[selected]=current().engine;draft.overrides[selected]={}}
+    if($('custom').checked){draft.platforms[selected]=current().engine;draft.overrides[selected]??={}}
     else{
       if(!await ask('恢复跟随全局设置？','将移除 '+apps[selected]+' 的独立覆盖值，保存后生效。','恢复跟随')){$('custom').checked=true;return}
-      delete draft.platforms[selected];delete draft.overrides[selected];
+      delete draft.platforms[selected];
+      for(const k of keys)delete draft.overrides[selected]?.[k];
+      if(!Object.keys(draft.overrides[selected]||{}).length)delete draft.overrides[selected];
     }
     dirty=true;render();
   };
@@ -372,24 +380,29 @@ function bind(){
   };
   $('finish').onclick=async()=>{
     if(dirty&&!await ask('放弃修改并结束？','尚未保存的设置会丢失。','结束设置'))return;
-    closed=true;clearInterval(heartbeat);await request('close').catch(()=>{});
+    closed=true;await request('close').catch(()=>{});
     $('ui').hidden=true;$('init').hidden=false;$('init').textContent='本次设置已结束，可以关闭页面。';
     $('sync').textContent='已结束';sessionStorage.removeItem('asn-key');
   };
 }
 
 window.addEventListener('beforeunload',e=>{if(!closed&&dirty){e.preventDefault();e.returnValue=''}});
-window.addEventListener('pagehide',()=>{if(!closed)fetch('/close',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-ASN':token||''},body:'{}'}).catch(()=>{})});
+window.addEventListener('pagehide',()=>{if(!closed){closed=true;fetch('/close',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-ASN':token||''},body:JSON.stringify({pageId})}).catch(()=>{})}});
 
 (async()=>{
   try{
     receive(await request('load'));selected=host;bind();$('init').hidden=true;$('ui').hidden=false;render();
-    fetch('/live',{method:'POST',headers:{'X-ASN':token,'Content-Type':'application/json'},body:'{}'}).then(async r=>{
-      const reader=r.body.getReader();while(!(await reader.read()).done&&!closed){}
-    }).catch(()=>{});
-    heartbeat=setInterval(()=>request('ping').catch(()=>{
-      $('sync').textContent='已断开';say('本次连接已结束，请重新打开插件设置。',true);clearInterval(heartbeat);
-    }),30000);
+    // A live response identifies this tab. Reconnect only on a dropped stream.
+    for(let retry=0;!closed&&retry<3;retry++){
+      try{
+        const r=await fetch('/live',{method:'POST',headers:{'X-ASN':token,'Content-Type':'application/json'},body:JSON.stringify({pageId})});
+        if(!r.ok)break;
+        const reader=r.body.getReader();
+        while(!closed&&!(await reader.read()).done)retry=0;
+      }catch{}
+      if(!closed)await new Promise(resolve=>setTimeout(resolve,700));
+    }
+    if(!closed){$('sync').textContent='已断开';say('本次连接已结束，请重新打开插件设置。',true)}
   }catch(e){$('init').textContent='加载失败，请从会话命名插件重新打开。 '+e.message}
 })();
 </script></body></html>

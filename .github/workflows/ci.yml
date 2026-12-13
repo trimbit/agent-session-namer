@@ -16,14 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        node: ["20", "22"]
+        node: ["20", "22", "24"]
 
     steps:
-      - name: Preserve LF line endings on Windows
-        if: runner.os == 'Windows'
-        shell: bash
-        run: git config --global core.autocrlf false
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -36,7 +31,7 @@ jobs:
         run: node build.mjs
 
       - name: Verify generated bundles are in sync
-        run: git diff --exit-code plugins .agents
+        run: git diff --exit-code plugins .agents .minimax-plugin .claude-plugin .codebuddy-plugin .zcode-plugin
 
       - name: Run unit tests
         run: npm test

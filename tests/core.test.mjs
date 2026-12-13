@@ -56,9 +56,10 @@ describe("core config, migration & title parsing", () => {
     };
     const m = validate(migrate(legacy));
     assert.equal(m.engine, "client");
-    assert.deepEqual(m.platforms, { codex: "client", antigravity: "client" });
-    assert.deepEqual(m.disabled, ["antigravity"]);
-    assert.deepEqual(m.overrides, { codex: { limit: 12 } });
+    assert.deepEqual(m.platforms, { codex: "client", antigravity: "client", zcode: "local", workbuddy: "host", minimax: "host", opencode: "host" });
+    assert.equal(m.model, "gpt-6.2-sol");
+    assert.deepEqual(m.disabled, legacy.disabled);
+    assert.deepEqual(m.overrides, legacy.overrides);
     assert.equal(effective(m, "antigravity").engine, "client");
   });
 
@@ -330,6 +331,7 @@ base_url = "http://127.0.0.1:11434/v1"
     let buildCount = 0;
     const calls = [];
     const res = installLocal({
+      targets: ["antigravity", "codex"],
       buildFn: () => {
         buildCount += 1;
       },
@@ -341,7 +343,7 @@ base_url = "http://127.0.0.1:11434/v1"
           return {
             ok: true,
             status: 0,
-            stdout: "MARKETPLACE ROOT\nsession-namer /old/other/path\n",
+            stdout: "MARKETPLACE ROOT\n",
             stderr: "",
             error: "",
           };
@@ -352,16 +354,24 @@ base_url = "http://127.0.0.1:11434/v1"
     assert.equal(res.ok, true);
     assert.equal(buildCount, 1);
     assert.equal(res.results.antigravity.status, "refreshed");
-    assert.equal(res.results.codex.status, "refreshed");
+    assert.equal(res.results.codex.status, "installed");
     assert.ok(calls.some((c) => c[0] === "agy" && c[2] === "uninstall"));
     assert.ok(calls.some((c) => c[0] === "agy" && c[2] === "install"));
-    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "remove"));
-    assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "marketplace" && c[3] === "remove"));
+    assert.ok(!calls.some(c => c[0] === "codex" && c.includes("remove")));
+    const conflict = installLocal({
+      targets: ["codex"], buildFn: () => {}, findCodexFn: () => "codex",
+      runCliFn: (_exe, args) => {
+        assert.deepEqual(args, ["plugin", "marketplace", "list"]);
+        return { ok: true, stdout: "session-namer /other/source" };
+      },
+    });
+    assert.equal(conflict.ok, false);
     assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "marketplace" && c[3] === "add"));
     assert.ok(calls.some((c) => c[0] === "codex" && c[2] === "add"));
 
     // First-time install where uninstall/remove returns not-found must still succeed
     const freshRes = installLocal({
+      targets: ["antigravity", "codex"],
       buildFn: () => {},
       findAgyFn: () => "/usr/local/bin/agy",
       findCodexFn: () => {

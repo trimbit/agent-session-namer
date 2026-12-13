@@ -7,8 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const VERSION = "3.1.0";
-export const PLATFORMS = Object.freeze(["codex", "antigravity", "opencode"]);
+export const VERSION = "3.2.0";
+export const PLATFORMS = Object.freeze(["codex", "antigravity", "opencode", "minimax", "workbuddy", "zcode"]);
 export const ENGINES = Object.freeze(["host", "client", "api", "local"]);
 export const EFFORTS = Object.freeze(["low", "medium", "high"]);
 export const LANGUAGES = Object.freeze([
@@ -125,32 +125,23 @@ export function migrate(raw) {
   const merged = { ...base, ...raw };
   merged.engine = normalizeEngine(merged.engine);
 
-  const platforms = {};
-  if (raw.platforms && typeof raw.platforms === "object" && !Array.isArray(raw.platforms)) {
-    for (const [k, v] of Object.entries(raw.platforms)) {
-      if (PLATFORMS.includes(k)) {
-        platforms[k] = normalizeEngine(v);
-      }
+  // Keep unrecognized provider data opaque across upgrades and rollbacks.
+  for (const key of ["platforms", "overrides"]) {
+    const value = raw[key];
+    merged[key] = value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {};
+  }
+  for (const app of PLATFORMS) {
+    // 2.x "codex" was Codex-only, even as a global default.
+    if (app !== "codex" && (merged.platforms[app] ?? raw.engine) === "codex") {
+      merged.platforms[app] = "host";
+    } else if (Object.hasOwn(merged.platforms, app)) {
+      merged.platforms[app] = normalizeEngine(merged.platforms[app]);
     }
   }
-  merged.platforms = platforms;
-
-  const overrides = {};
-  if (raw.overrides && typeof raw.overrides === "object" && !Array.isArray(raw.overrides)) {
-    for (const [k, v] of Object.entries(raw.overrides)) {
-      if (PLATFORMS.includes(k) && v && typeof v === "object" && !Array.isArray(v)) {
-        overrides[k] = { ...v };
-      }
-    }
+  if (raw.model == null && (raw.engine === "codex" || raw.platforms?.codex === "codex")) {
+    merged.model = "gpt-6.2-sol";
   }
-  merged.overrides = overrides;
-
-  if (Array.isArray(raw.disabled)) {
-    merged.disabled = [...new Set(raw.disabled.filter((p) => PLATFORMS.includes(p)))];
-  } else {
-    merged.disabled = [];
-  }
-
+  merged.disabled = Array.isArray(raw.disabled) ? [...raw.disabled] : [];
   return merged;
 }
 
@@ -164,7 +155,7 @@ export function effective(c, app) {
   if (!PLATFORMS.includes(app)) throw new Error("未知客户端");
   return {
     ...c,
-    ...(c.overrides?.[app] || {}),
+    ...Object.fromEntries(Object.entries(c.overrides?.[app] || {}).filter(([k]) => SCOPED.includes(k))),
     engine: route(c, app),
     overrides: {},
   };
@@ -178,12 +169,9 @@ export function validate(c, { allowEmptyModel = true } = {}) {
     throw new Error("客户端设置格式无效");
   }
   for (const [name, values] of Object.entries(c.overrides)) {
-    if (!PLATFORMS.includes(name)) throw new Error("未知客户端设置");
+    if (!PLATFORMS.includes(name)) continue;
     if (!values || typeof values !== "object" || Array.isArray(values)) {
       throw new Error("不支持的客户端设置");
-    }
-    for (const key of Object.keys(values)) {
-      if (!SCOPED.includes(key)) throw new Error("不支持的客户端设置");
     }
     validate(effective(c, name), { allowEmptyModel });
   }
@@ -243,14 +231,14 @@ export function validate(c, { allowEmptyModel = true } = {}) {
       throw new Error("别名应为非空文本到项目名的 JSON 对象");
     }
   }
-  if (!Array.isArray(c.disabled) || c.disabled.some((p) => !PLATFORMS.includes(p))) {
+  if (!Array.isArray(c.disabled) || c.disabled.some((p) => typeof p !== "string")) {
     throw new Error("客户端配置无效");
   }
   if (!c.platforms || typeof c.platforms !== "object" || Array.isArray(c.platforms)) {
     throw new Error("客户端配置无效");
   }
   for (const [p, e] of Object.entries(c.platforms)) {
-    if (!PLATFORMS.includes(p) || !ENGINES.includes(e)) {
+    if (PLATFORMS.includes(p) && !ENGINES.includes(e)) {
       throw new Error("客户端配置无效");
     }
   }
@@ -282,7 +270,15 @@ export function loadConfig() {
 
 export function saveConfig(c) {
   const cleanCfg = validate(migrate(c));
-  writeAtomic(settingsPath(), cleanCfg);
+  const file = settingsPath();
+  if (fs.existsSync(file)) {
+    try {
+      fs.copyFileSync(file, file.replace(/\.json$/, ".pre-upgrade.json"), fs.constants.COPYFILE_EXCL);
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+  }
+  writeAtomic(file, cleanCfg);
   return cleanCfg;
 }
 
